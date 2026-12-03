@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import * as XLSX from 'xlsx';
+import { readSheetRows } from '../../lib/spreadsheet';
 import Layout from '../../components/organisms/Layout';
 import PageSubHeader from '../../components/molecules/PageSubHeader';
 import {
@@ -350,21 +350,17 @@ export default function ChartOfAccountsPage() {
 
   // ── Parse upload file ─────────────────────────────────────────────────────────
   const processFile = (file: File) => {
-    if (!file.name.match(/\.(xlsx|xls)$/i)) {
-      setUploadError('Please select an .xlsx or .xls file.');
+    if (!file.name.match(/\.(xlsx|csv)$/i)) {
+      setUploadError('Please select an .xlsx or .csv file (save an old .xls as .xlsx first).');
       return;
     }
     setUploadError(''); setUploadResult(null);
     const existingCodes = new Set(accounts.map(a => a.code.trim().toLowerCase()));
-    const reader = new FileReader();
-    reader.onload = (ev) => {
+    void (async () => {
       try {
-        const wb = XLSX.read(ev.target?.result, { type: 'array' });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-
         // Read all rows as raw arrays so we can auto-detect the real header row.
         // The template has legend/badge rows before the actual field-name row.
-        const allRows = XLSX.utils.sheet_to_json<string[]>(ws, { header: 1, defval: '' });
+        const allRows = await readSheetRows(file);
 
         // Find the row that contains the actual field names (has 'code' AND 'name' AND 'type')
         let headerIdx = -1;
@@ -445,11 +441,9 @@ export default function ChartOfAccountsPage() {
         }
         setParsedRows(parsed);
       } catch {
-        setUploadError('Failed to parse file. Make sure it is a valid .xlsx file.');
+        setUploadError('Failed to parse file. Make sure it is a valid .xlsx or .csv file.');
       }
-    };
-    reader.onerror = () => setUploadError('Could not read file.');
-    reader.readAsArrayBuffer(file);
+    })();
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
