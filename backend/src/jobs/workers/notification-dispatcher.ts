@@ -1,4 +1,3 @@
-import { Job } from 'bull';
 import prisma from '../../config/database';
 import { fcmService } from '../../services/fcm.service';
 import { smsService } from '../../services/sms.service';
@@ -27,8 +26,8 @@ const NOTIFICATION_MESSAGES: Record<string, { title: string; body: string }> = {
   CHAT_MESSAGE: { title: 'New message', body: 'You have a new message.' },
 };
 
-export const processNotificationJob = async (job: Job<NotificationJob>): Promise<void> => {
-  const { type, channels, recipients, data } = job.data;
+export const processNotificationJob = async (job: NotificationJob): Promise<void> => {
+  const { type, channels, recipients, data } = job;
   logger.info('Processing notification', { type, recipients: recipients.length });
 
   // Every other notification type is one fixed title/body for the whole

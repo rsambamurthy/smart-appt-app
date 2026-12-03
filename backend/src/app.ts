@@ -1,12 +1,12 @@
 import express from 'express';
 import cors from 'cors';
-import helmet from 'helmet';
 import compression from 'compression';
-import morgan from 'morgan';
 import { createServer } from 'http';
 import { Server as SocketServer } from 'socket.io';
 
+import { healthHandler, noStore, securityHeaders } from '@integrata/server-kit';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import { requestLog } from './middleware/requestLog';
 import { ipLimiter } from './middleware/rateLimiter';
 import { requestId } from './middleware/auth';
 import { requestContext } from './utils/request-context';
@@ -44,6 +44,8 @@ const httpServer = createServer(app);
 // ── Health check — MUST be registered before all middleware ───────────────────
 // Railway healthchecker hits this; it must respond even if DB/Redis are down.
 app.get('/health', (_req, res) => res.json({ status: 'ok', timestamp: new Date().toISOString() }));
+// The Integrata Standard's health check: 200 when the database answers, 503 when it doesn't.
+app.get('/api/health', healthHandler({ check: () => prisma.$queryRaw`SELECT 1` }));
 
 // ── Push notification diagnostics ──────────────────────────────────────────────
 // No secrets in this response — booleans, an error message, and a Firebase
@@ -133,7 +135,10 @@ io.on('connection', (socket) => {
 
 // ── Global middleware ─────────────────────────────────────────────────────────
 app.set('trust proxy', 1);
-app.use(helmet());
+app.disable('x-powered-by');
+// Security headers from @integrata/server-kit (helmet with the standard's settings). The API serves JSON to the web and
+// mobile apps, so the page policy it sets costs nothing here.
+app.use(securityHeaders({ https: process.env.NODE_ENV === 'production' }));
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -163,16 +168,13 @@ app.use(requestId);
 // Opens the per-request context (IP, user-agent) that the audit trail reads.
 // Must come before the routers so every handler runs inside it.
 app.use(requestContext);
-app.use(
-  morgan('combined', {
-    stream: { write: (msg) => logger.info(msg.trim()) },
-    skip: (req) => req.path === '/health',
-  }),
-);
+app.use(requestLog);
 app.use(ipLimiter);
 
 // ── API routes ────────────────────────────────────────────────────────────────
 const API = '/api/v1';
+// API answers are never cached by browsers or proxies (Integrata Standard).
+app.use('/api', noStore);
 app.use(`${API}/auth`, authRouter);
 app.use(`${API}/users`, usersRouter);
 app.use(`${API}/maintenance`, maintenanceRouter);

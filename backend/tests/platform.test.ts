@@ -38,3 +38,28 @@ describe('platform', () => {
     expect(r.body.detail).toMatch(/phone/);
   });
 });
+
+describe('Integrata Standard set-up', () => {
+  it('answers /api/health when the database is reachable', async () => {
+    const r = await request(app).get('/api/health').expect(200);
+    expect(r.body.ok).toBe(true);
+  });
+
+  it('marks API answers no-store', async () => {
+    const r = await request(app).get(`${API}/auth/me`);
+    expect(r.headers['cache-control']).toBe('no-store');
+  });
+
+  it('errors carry `error` and `code` beside the fields the apps read today', async () => {
+    const r = await request(app).post(`${API}/auth/otp/request`).send({ phone: '12' }).expect(400);
+    expect(r.body).toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
+    expect(r.body.error).toMatch(/phone/);
+    const nf = await request(app).get(`${API}/no-such-thing`).expect(404);
+    expect(nf.body.code).toBe('NOT_FOUND');
+  });
+
+  it('a body that is not valid JSON is a 400, not a 500', async () => {
+    const r = await request(app).post(`${API}/auth/otp/request`).set('Content-Type', 'application/json').send('{"phone":').expect(400);
+    expect(r.body.error).toBe('The request could not be read.');
+  });
+});
