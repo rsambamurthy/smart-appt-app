@@ -59,7 +59,7 @@ import ChatPage from './pages/chat/ChatPage';
 import PenaltyRunPage from './pages/dues/PenaltyRunPage';
 import UpiClaimsPage from './pages/dues/UpiClaimsPage';
 import OtherReceiptsPage from './pages/receipts/OtherReceiptsPage';
-import WebMenuPage from './pages/admin/WebMenuPage';
+import RolesPage from './pages/admin/RolesPage';
 import MobileMenuPage from './pages/admin/MobileMenuPage';
 import BrandingPage from './pages/admin/BrandingPage';
 import IntegrationApiKeysPage from './pages/admin/IntegrationApiKeysPage';
@@ -226,9 +226,10 @@ export default function App() {
         {!IS_NATIVE && <Route path="/governance/elections" element={<ProtectedRoute><ElectionsPage /></ProtectedRoute>} />}
         {!IS_NATIVE && <Route path="/governance/compliance" element={<ProtectedRoute><MenuFeatureGate itemId="gov_compliance" label="Compliance Calendar"><CompliancePage /></MenuFeatureGate></ProtectedRoute>} />}
         {!IS_NATIVE && <Route path="/meetings" element={<ProtectedRoute><MyMeetingsPage /></ProtectedRoute>} />}
-        {!IS_NATIVE && <Route path="/admin/web-menu" element={<ProtectedRoute><MenuFeatureGate itemId="system_web_menu" label="Web Menu by Role"><WebMenuPage /></MenuFeatureGate></ProtectedRoute>} />}
+        {!IS_NATIVE && <Route path="/admin/roles" element={<ProtectedRoute><MenuFeatureGate itemId="admin_roles" label="Roles"><RolesPage /></MenuFeatureGate></ProtectedRoute>} />}
+        {!IS_NATIVE && <Route path="/admin/web-menu" element={<Navigate to="/admin/roles" replace />} />}
         {/* Old path kept so existing bookmarks still land somewhere. */}
-        {!IS_NATIVE && <Route path="/admin/menu-config" element={<ProtectedRoute><MenuFeatureGate itemId="system_web_menu" label="Web Menu by Role"><WebMenuPage /></MenuFeatureGate></ProtectedRoute>} />}
+        {!IS_NATIVE && <Route path="/admin/menu-config" element={<Navigate to="/admin/roles" replace />} />}
         {!IS_NATIVE && <Route path="/admin/mobile-menu" element={<ProtectedRoute><MenuFeatureGate itemId="system_mobile_menu" label="Mobile Menu by Role"><MobileMenuPage /></MenuFeatureGate></ProtectedRoute>} />}
         {/* The old per-association matrix wrote the same column in a shape that
             had no role dimension, so leaving it reachable meant one screen could

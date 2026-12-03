@@ -4,8 +4,8 @@
  *
  *   router.post('/bills/generate', can('dues.manage'), …)
  *
- * A person's permissions come from their role's permissions in their association (rolePermissions: the built-in
- * defaults plus the association's Web Menu by Role settings), worked out once per request. SUPER_USER (the platform
+ * A person's permissions are every permission of every role they hold in their association (modules/roles), worked
+ * out once per request; approval authority comes from the roles' approval levels. SUPER_USER (the platform
  * operator) holds every permission; `platformOnly` is for platform screens. An Integration API Key passes only
  * where the route names its scope (`{ apiScope }`).
  *
@@ -13,32 +13,33 @@
  */
 import type { NextFunction, Response } from 'express';
 import { UserRole } from '@prisma/client';
-import prisma from '../config/database';
 import { AuthRequest } from '../types';
 import { ForbiddenError, UnauthorizedError } from '../utils/errors';
-import { APPROVERS, approverRoles, MenuOverrides, Permission, permissions, rolePermissions } from '../lib/permissions';
+import { type Approval, type Permission, permissions } from '../lib/permissions';
+import { approvalsOfRoles, permissionsOfRoles, rolesOf } from '../modules/roles/roles.service';
 
 type Guard = ((req: AuthRequest, res: Response, next: NextFunction) => void) & { guard: Record<string, unknown> };
 const DENIED = 'You do not have access to this. Ask your Manager to add it to your role.';
 
-/** The association's Web Menu by Role settings (role → item → on/off), read once per request. */
-async function overridesFor(req: AuthRequest): Promise<MenuOverrides> {
-  const r = req as AuthRequest & { _menuOverrides?: Promise<MenuOverrides> };
-  r._menuOverrides ??= prisma.menuGroupConfig
-    .findMany({ where: { association_id: req.user!.association_id }, select: { group_id: true, role: true, enabled: true } })
-    .then((rows) => {
-      const out: MenuOverrides = {};
-      for (const row of rows) (out[row.role] ??= {})[row.group_id] = row.enabled;
-      return out;
-    });
-  return r._menuOverrides;
+/** The roles the signed-in person holds, read once per request. */
+function myRoles(req: AuthRequest) {
+  const r = req as AuthRequest & { _roles?: ReturnType<typeof rolesOf> };
+  r._roles ??= rolesOf(req.user!);
+  return r._roles;
 }
 
-/** What the signed-in person may do in their association. */
+/** What the signed-in person may do in their association: every permission of every role they hold. */
 export async function permissionsOf(req: AuthRequest): Promise<Set<Permission>> {
   if (!req.user) return new Set();
   if (req.user.role === UserRole.SUPER_USER) return new Set(permissions.codes as Permission[]);
-  return rolePermissions(req.user.role, await overridesFor(req));
+  return permissionsOfRoles(await myRoles(req));
+}
+
+/** The approval levels the signed-in person acts on (from their roles). */
+export async function approvalsOf(req: AuthRequest): Promise<Set<string>> {
+  if (!req.user) return new Set();
+  if (req.user.role === UserRole.SUPER_USER) return new Set();
+  return approvalsOfRoles(await myRoles(req));
 }
 
 function guard(rule: Record<string, unknown>, check: (req: AuthRequest) => Promise<boolean>, apiScope?: string): Guard {
@@ -66,8 +67,8 @@ export function can(need: Permission | Permission[], opts: { anyOf?: boolean; ap
 }
 
 /** Approval authority is not a permission: the roles of an approval level may act (expenses: Committee by default). */
-export function approver(kind: keyof typeof APPROVERS, opts: { apiScope?: string } = {}): Guard {
-  return guard({ kind: 'approver', approval: kind }, async (req) => approverRoles(kind, await overridesFor(req)).includes(req.user!.role), opts.apiScope);
+export function approver(kind: Approval, opts: { apiScope?: string } = {}): Guard {
+  return guard({ kind: 'approver', approval: kind }, async (req) => approvalsOfRoles(await myRoles(req)).has(kind), opts.apiScope);
 }
 
 /** Platform screens (all associations, subscriptions): the platform operator only. */

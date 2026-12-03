@@ -1,6 +1,9 @@
 import React, { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { RolePicker } from '@integrata/ui';
+import '@integrata/ui/roles.css';
 import { readSheetRows, rowsAsObjects } from '../../lib/spreadsheet';
+import { useGetRoleAssignmentsQuery, useGetRolesQuery, useSetUserRolesMutation } from '../../store/api/rolesApi';
 import Layout from '../../components/organisms/Layout';
 import PageSubHeader from '../../components/molecules/PageSubHeader';
 import SearchInput from '../../components/molecules/SearchInput';
@@ -384,10 +387,18 @@ function UsersTab() {
 
   const users = (data?.data ?? []) as UserRecord[];
   const units = (unitsData?.data ?? []) as UnitRecord[];
+  // Roles (Administration → Roles): a person can hold several; their main role follows the strongest built-in one.
+  const { data: rolesData } = useGetRolesQuery();
+  const { data: assignData } = useGetRoleAssignmentsQuery();
+  const [setUserRoles, { isLoading: savingRoles }] = useSetUserRolesMutation();
+  const roleList = rolesData?.data.roles ?? [];
+  const roleNames = (userId: string) => (assignData?.data[userId] ?? []).map((id) => roleList.find((r) => r.id === id)?.name).filter(Boolean) as string[];
+  const [roleIds, setRoleIds] = useState<string[]>([]);
 
   const openAdd = () => { setForm(BLANK_USER); setFormError(''); setPanel({ mode: 'add' }); };
   const openEdit = (u: UserRecord) => {
     setForm({ phone: u.phone, name: u.name, email: u.email ?? '', role: u.role, unit_id: u.unit_id ?? '', is_owner: u.is_owner });
+    setRoleIds(assignData?.data[u.id] ?? []);
     setFormError('');
     setPanel({ mode: 'edit', user: u });
   };
@@ -404,14 +415,15 @@ function UsersTab() {
       if (panel?.mode === 'add') {
         await createUser(body).unwrap();
       } else if (panel?.user) {
-        const { phone: _p, ...updateBody } = body;
-        void _p;
+        const { phone: _p, role: _r, ...updateBody } = body;
+        void _p; void _r;
         await updateUser({ id: panel.user.id, body: updateBody }).unwrap();
+        if (panel.user.role !== 'SUPER_USER') await setUserRoles({ userId: panel.user.id, roleIds }).unwrap();
       }
       setPanel(null);
       refetch();
     } catch (err: unknown) {
-      setFormError((err as { data?: { detail?: string } })?.data?.detail ?? 'An error occurred.');
+      setFormError((err as { data?: { error?: string; detail?: string } })?.data?.error ?? (err as { data?: { detail?: string } })?.data?.detail ?? 'An error occurred.');
     }
   };
 
@@ -469,7 +481,7 @@ function UsersTab() {
             <table>
               <thead>
                 <tr>
-                  {['Name', 'Phone', 'Email', 'Role', 'Unit', 'Status', 'Actions'].map((h) => (
+                  {['Name', 'Phone', 'Email', 'Roles', 'Unit', 'Status', 'Actions'].map((h) => (
                     <th key={h}>{h}</th>
                   ))}
                 </tr>
@@ -485,7 +497,11 @@ function UsersTab() {
                       <td style={{ fontWeight: 500 }}>{u.name}</td>
                       <td style={{ color: 'var(--color-muted)' }}>{u.phone}</td>
                       <td style={{ color: 'var(--color-muted)' }}>{u.email ?? '—'}</td>
-                      <td><span className={`badge ${ROLE_BADGE[u.role] ?? 'badge-gray'}`}>{u.role}</span></td>
+                      <td>
+                        {(roleNames(u.id).length ? roleNames(u.id) : [u.role]).map((n) => (
+                          <span key={n} className={`badge ${ROLE_BADGE[u.role] ?? 'badge-gray'}`} style={{ marginRight: 4 }}>{n}</span>
+                        ))}
+                      </td>
                       <td>
                         {unitHref ? (
                           <Link to={unitHref} style={{ color: 'var(--theme-accent)', fontWeight: 500 }}>
@@ -542,15 +558,24 @@ function UsersTab() {
               <label>Email</label>
               <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="optional" />
             </div>
-            <div className="form-group">
-              <label>Role *</label>
-              {/* VALID_ROLES, not ROLES: SUPER_USER is a platform role that
-                  belongs to no association, so it cannot be assigned here.
-                  The form validator already rejects it. */}
-              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-                {VALID_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-              </select>
-            </div>
+            {panel.mode === 'add' || panel.user?.role === 'SUPER_USER' ? (
+              <div className="form-group">
+                <label>Role *</label>
+                {/* VALID_ROLES, not ROLES: SUPER_USER is a platform role that belongs to no association, so it cannot be
+                    assigned here. More roles can be given once the person exists (edit them). */}
+                <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} disabled={panel.mode === 'edit'}>
+                  {VALID_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </div>
+            ) : (
+              <div className="form-group">
+                <label>Roles *</label>
+                <p style={{ margin: '0 0 6px', fontSize: 12, color: 'var(--color-muted)' }}>
+                  A person can hold several roles and gets everything any of them allows (Administration → Roles).
+                </p>
+                <RolePicker roles={roleList} value={roleIds} onChange={setRoleIds} />
+              </div>
+            )}
             <div className="form-group">
               <label>Unit / Flat</label>
               <select value={form.unit_id} onChange={(e) => setForm({ ...form, unit_id: e.target.value })}>
@@ -567,8 +592,8 @@ function UsersTab() {
               <label htmlFor="is_owner_chk" style={{ margin: 0, fontWeight: 400 }}>Owner (not a tenant)</label>
             </div>
             <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
-              <button type="submit" className="btn-primary" style={{ flex: 1 }} disabled={creating || updating}>
-                {creating || updating ? 'Saving…' : panel.mode === 'add' ? 'Create User' : 'Save Changes'}
+              <button type="submit" className="btn-primary" style={{ flex: 1 }} disabled={creating || updating || savingRoles || (panel.mode === 'edit' && panel.user?.role !== 'SUPER_USER' && roleIds.length === 0)}>
+                {creating || updating || savingRoles ? 'Saving…' : panel.mode === 'add' ? 'Create User' : 'Save Changes'}
               </button>
               <button type="button" className="btn-secondary" onClick={() => setPanel(null)}>Cancel</button>
             </div>
