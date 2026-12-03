@@ -12,6 +12,7 @@ import { fyClosureService } from '../accounting/fy-closure.service';
 import { ensureVendorBP, ensureVendorFromBusinessPartner } from '../accounting/bp-type.seed';
 import logger from '../../utils/logger';
 import { getContext } from '../../utils/request-context';
+import { istToday } from '../../config/timezone';
 
 // Default categories seeded for every new association
 const DEFAULT_CATEGORIES = [
@@ -525,16 +526,10 @@ export class ExpensesService {
     if (!rec) throw new NotFoundError('Recurring expense');
     if (!rec.is_active) throw new UnprocessableError('This recurring expense is inactive — activate it first.');
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    // Same IST day as the nightly poller (`istToday`), as a DATE value: due means next_due_date < tomorrow.
+    const today = istToday().date;
     const tomorrow = new Date(today.getTime() + 86400000);
 
-    // `next_due_date` is a DB DATE column — Prisma reads it back as UTC
-    // midnight of that calendar date, which sits a few hours *after*
-    // `today`'s own local (IST) midnight. Comparing against `tomorrow`
-    // rather than `today` is what keeps "due today" actually passing this
-    // check — the exact same boundary the poller's own query already uses,
-    // for the exact same reason.
     if (rec.next_due_date >= tomorrow) {
       throw new UnprocessableError(
         `Not due yet — next due ${rec.next_due_date.toLocaleDateString('en-IN')}.`,

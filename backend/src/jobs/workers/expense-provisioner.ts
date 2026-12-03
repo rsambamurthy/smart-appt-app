@@ -4,12 +4,7 @@ import { journalService } from '../../modules/accounting/journal.service';
 import { ensureVendorBP } from '../../modules/accounting/bp-type.seed';
 import { ExpenseStatus, ExpenseFrequency, UserRole } from '@prisma/client';
 import logger from '../../utils/logger';
-
-const isLastDayOfMonth = (date: Date): boolean => {
-  const tomorrow = new Date(date);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  return tomorrow.getDate() === 1;
-};
+import { istToday } from '../../config/timezone';
 
 // Month-end accrual for recurring expenses that opted into provisioning
 // (RecurringExpense.auto_provision) and haven't actually been recorded yet
@@ -23,14 +18,14 @@ const isLastDayOfMonth = (date: Date): boolean => {
 // months), not a "did this month's bill show up yet" problem, and aren't
 // handled here.
 export const runExpenseProvisioner = async (): Promise<void> => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  if (!isLastDayOfMonth(today)) return;
+  const ist = istToday();
+  if (!ist.lastOfMonth) return;
+  const today = ist.date; // IST day, as a @db.Date value
 
-  const periodYear = today.getFullYear();
-  const periodMonth = today.getMonth() + 1;
-  const monthStart = new Date(periodYear, periodMonth - 1, 1);
-  const monthEnd = new Date(periodYear, periodMonth, 1);
+  const periodYear = ist.year;
+  const periodMonth = ist.month;
+  const monthStart = new Date(Date.UTC(periodYear, periodMonth - 1, 1));
+  const monthEnd = new Date(Date.UTC(periodYear, periodMonth, 1));
 
   const candidates = await prisma.recurringExpense.findMany({
     where: { is_active: true, auto_provision: true, frequency: ExpenseFrequency.MONTHLY },

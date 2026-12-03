@@ -45,7 +45,7 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
     Railway.
   - jobs: `backend/src/jobs/queue.ts` — pg-boss through `createJobs`: `notification.dispatch` (3 tries) and the
     schedules `dues.autoGenerate`, `expenses.recurringPoll`, `expenses.provision`, `dues.reminder`,
-    `tickets.slaBreach`, `visitors.qrExpiry` (UTC, the times they had under node-cron). Never `node-cron` or
+    `tickets.slaBreach`, `visitors.qrExpiry` on IST (Asia/Kolkata); a job's "today" is `istToday()` (`config/timezone.ts`, the kit's `calendarDay`), never `new Date()` + `setHours`, because the server clock is UTC. Never `node-cron` or
     `setInterval` for business work. `runBillGenerator` stays unscheduled until it is reconciled with
     `dues.autoGenerate`.
 - Uploads of spreadsheets in the browser: one reader, `frontend/src/lib/spreadsheet.ts` (`readSheetRows`,

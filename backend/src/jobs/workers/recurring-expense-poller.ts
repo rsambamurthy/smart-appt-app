@@ -3,10 +3,10 @@ import { notificationService } from '../../services/notification.service';
 import { ExpenseStatus, UserRole, Prisma } from '@prisma/client';
 import { nextRecurringDueDate } from '../../utils/helpers';
 import logger from '../../utils/logger';
+import { istToday } from '../../config/timezone';
 
 export const runRecurringExpensePoller = async (): Promise<void> => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = istToday().date; // IST day, as a @db.Date value
   const tomorrow = new Date(today.getTime() + 86400000);
 
   // Catch anything due today OR overdue (next_due_date in the past), not
