@@ -18,7 +18,7 @@ export const createUserSchema = z.object({
   email: z.string().email().optional(),
   name: z.string().min(1).max(255),
   role: assignableRole,
-  unit_id: z.string().uuid().optional(),
+  unit_id: z.guid().optional(),
   is_owner: z.boolean().optional().default(false),
   move_in_date: z.string().datetime().optional(),
   vehicle_numbers: z.array(z.string().max(20)).optional().default([]),
@@ -29,7 +29,7 @@ export const updateUserSchema = z.object({
   email: z.string().email().optional().nullable(),
   // Also restricted: promoting an existing user would be the same escalation.
   role: assignableRole.optional(),
-  unit_id: z.string().uuid().optional().nullable(),
+  unit_id: z.guid().optional().nullable(),
   is_owner: z.boolean().optional(),
   move_in_date: z.string().datetime().optional().nullable(),
   move_out_date: z.string().datetime().optional().nullable(),
@@ -53,15 +53,15 @@ export const inviteUserSchema = z.object({
   email: z.string().email().optional(),
   name: z.string().min(1).max(255).optional(),
   role: assignableRole,
-  unit_id: z.string().uuid().optional(),
+  unit_id: z.guid().optional(),
 });
 
 export const paginationSchema = z.object({
-  cursor: z.string().uuid().optional(),
+  cursor: z.guid().optional(),
   limit: z.coerce.number().int().min(1).max(500).optional().default(20),
   role: z.nativeEnum(UserRole).optional(),
-  unit_id: z.string().uuid().optional(),
-  association_id: z.string().uuid().optional(),
+  unit_id: z.guid().optional(),
+  association_id: z.guid().optional(),
   is_active: z.coerce.boolean().optional(),
   search: z.string().optional(),
 });

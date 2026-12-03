@@ -18,7 +18,7 @@ export const duesConfigSchema = z.object({
 export const generateBillsSchema = z.object({
   month: z.number().int().min(1).max(12),
   year: z.number().int().min(2020).max(2100),
-  unit_ids: z.array(z.string().uuid()).optional(),
+  unit_ids: z.array(z.guid()).optional(),
 });
 
 export const rollbackBillsSchema = z.object({
@@ -27,7 +27,7 @@ export const rollbackBillsSchema = z.object({
 });
 
 export const offlinePaymentSchema = z.object({
-  bill_id: z.string().uuid(),
+  bill_id: z.guid(),
   amount: z.number().positive(),
   mode: z.nativeEnum(PaymentMode),
   reference_no: z.string().optional(),
@@ -35,7 +35,7 @@ export const offlinePaymentSchema = z.object({
 });
 
 export const initiatePaymentSchema = z.object({
-  bill_id: z.string().uuid(),
+  bill_id: z.guid(),
 });
 
 export const undoPaymentSchema = z.object({
@@ -46,7 +46,7 @@ export const undoPaymentSchema = z.object({
 });
 
 export const createLevySchema = z.object({
-  unit_ids: z.array(z.string().uuid()).min(1),
+  unit_ids: z.array(z.guid()).min(1),
   amount: z.number().positive(),
   due_date: z.string().datetime(),
   description: z.string().min(1),
@@ -58,13 +58,13 @@ export const oneTimeDueSchema = z.object({
   charge_type:     z.nativeEnum(ChargeType).default('FIXED'),
   amount:          z.number().positive(),
   due_date:        z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'due_date must be YYYY-MM-DD'),
-  target_unit_ids: z.array(z.string().uuid()).optional().default([]),
+  target_unit_ids: z.array(z.guid()).optional().default([]),
 });
 
 export const updateOneTimeDueSchema = oneTimeDueSchema.partial();
 
 export const generateOneTimeDueBillsSchema = z.object({
-  unit_ids: z.array(z.string().uuid()).optional(),
+  unit_ids: z.array(z.guid()).optional(),
 });
 
 export type DuesConfigBody = z.infer<typeof duesConfigSchema>;

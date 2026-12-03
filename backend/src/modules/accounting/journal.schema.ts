@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
 export const journalLineSchema = z.object({
-  account_id:          z.string().uuid('Invalid account ID'),
-  business_partner_id: z.string().uuid('Invalid business partner ID').optional().nullable(),
+  account_id:          z.guid('Invalid account ID'),
+  business_partner_id: z.guid('Invalid business partner ID').optional().nullable(),
   debit:               z.number().min(0).default(0),
   credit:              z.number().min(0).default(0),
   narration:           z.string().max(255).optional().nullable(),

@@ -8,7 +8,7 @@ export const createExpenseSchema = z.object({
   // since most one-off expenses (a random cash payee) don't need a ledger
   // card. Resolved server-side to the internal Vendor bridge row, same as
   // RecurringExpense — see ensureVendorFromBusinessPartner.
-  business_partner_id: z.string().uuid().optional(),
+  business_partner_id: z.guid().optional(),
   // Free-text payee name, independent of the above — for a quick one-off
   // payment that doesn't warrant a Business Partner card at all.
   vendor_name: z.string().max(255).optional(),
@@ -37,7 +37,7 @@ export const recurringExpenseSchema = z.object({
   // resolves this to the internal, lightweight Vendor row the schema's FK
   // actually points at (see ensureVendorFromBusinessPartner); callers never
   // deal with that row directly.
-  business_partner_id: z.string().uuid().optional(),
+  business_partner_id: z.guid().optional(),
   amount: z.number().positive(),
   frequency: z.nativeEnum(ExpenseFrequency),
   next_due_date: z.string().datetime(),
@@ -68,10 +68,10 @@ export const listProvisionsQuerySchema = z.object({
 });
 
 export const listExpensesQuerySchema = z.object({
-  cursor: z.string().uuid().optional(),
+  cursor: z.guid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   category: z.string().optional(),
-  vendor_id: z.string().uuid().optional(),
+  vendor_id: z.guid().optional(),
   status: z.string().optional(),
   date_from: z.string().datetime().optional(),
   date_to: z.string().datetime().optional(),

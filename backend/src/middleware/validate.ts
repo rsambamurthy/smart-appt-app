@@ -13,7 +13,7 @@ export const validate =
       next();
     } catch (err) {
       if (err instanceof ZodError) {
-        const detail = err.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join('; ');
+        const detail = err.issues.map((e) => `${e.path.join('.')}: ${e.message}`).join('; ');
         next(new ValidationError(detail));
       } else {
         next(err);
