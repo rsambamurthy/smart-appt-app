@@ -3,7 +3,8 @@
  * instances, retries with back-off and survives restarts. This replaces Bull (Redis) and node-cron, which ran every
  * schedule in every instance and dropped notifications whenever REDIS_URL was missing.
  *
- * Schedules are in UTC, the times the node-cron schedules fired at on Railway before.
+ * Schedules are in IST (Asia/Kolkata): 00:05 bills, 06:00 recurring expenses, 09:00 dues reminders, 23:30 month-end
+ * provisions. The jobs work out "today" as the IST day too (`istToday`, config/timezone.ts).
  * Tests and scripts (NODE_ENV=test or JOBS_ENABLED=false) run an enqueued job straight away instead.
  */
 import { createJobs, type Jobs, type Schedule } from '@integrata/server-kit';
@@ -16,11 +17,12 @@ import { runDuesReminder } from './workers/dues-reminder';
 import { runSlaBreachChecker } from './workers/sla-breach-checker';
 import { runVisitorQrExpiry } from './workers/visitor-qr-expiry';
 import { runAutoGenerateBills } from '../services/scheduler.service';
+import { ASSOCIATION_TZ } from '../config/timezone';
 
 export const jobs: Jobs = createJobs({
   databaseUrl: process.env.DATABASE_URL ?? '',
   enabled: process.env.NODE_ENV !== 'test' && process.env.JOBS_ENABLED !== 'false',
-  tz: 'UTC',
+  tz: ASSOCIATION_TZ,
   logger: pinoLogger,
 });
 

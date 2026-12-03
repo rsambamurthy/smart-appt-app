@@ -1,14 +1,16 @@
 import prisma from '../config/database';
 import { duesService } from '../modules/dues/dues.service';
 import logger from '../utils/logger';
+import { istToday } from '../config/timezone';
 
 /**
  * Bill auto-generation for associations that opted in (auto_generate_bills on, today = auto_generate_day).
- * Runs daily at 00:05 UTC as the job `dues.autoGenerate` (jobs/queue.ts).
+ * Runs daily at 00:05 IST as the job `dues.autoGenerate` (jobs/queue.ts).
  */
 export async function runAutoGenerateBills() {
   {
-    const today = new Date().getDate(); // day of month, 1–31
+    const ist = istToday();
+    const today = ist.day; // day of month in IST, 1–31
     logger.info(`[Scheduler] Auto-generate check — looking for associations scheduled on day ${today}`);
 
     try {
@@ -22,9 +24,8 @@ export async function runAutoGenerateBills() {
         return;
       }
 
-      const now = new Date();
-      const month = now.getMonth() + 1; // 1–12
-      const year = now.getFullYear();
+      const month = ist.month; // 1–12
+      const year = ist.year;
 
       logger.info(`[Scheduler] Generating bills for ${configs.length} association(s) — ${month}/${year}`);
 
