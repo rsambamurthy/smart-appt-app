@@ -39,3 +39,12 @@ class EmailService {
 }
 
 export const emailService = new EmailService();
+
+/** A plain-text email (no SendGrid template), e.g. alerts to the platform owner. Logged instead when email is off. */
+export async function sendTextEmail(to: string, subject: string, text: string): Promise<void> {
+  if (process.env.NODE_ENV === 'development' || !sgEnabled) {
+    logger.info(`[EMAIL-DEV] to ${to}: ${subject}`, { text });
+    return;
+  }
+  await sgMail.send({ to, from: FROM, subject, text });
+}

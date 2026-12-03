@@ -6,6 +6,9 @@ import { UserRole } from '@prisma/client';
 import logger from '../../utils/logger';
 import { entitlementService } from '../../services/entitlement.service';
 import { accountingService } from '../accounting/accounting.service';
+import { newTenantAlert, platformAlertRecipients } from '@integrata/server-kit';
+import { sendTextEmail } from '../../services/email.service';
+import { TRIAL_DAYS } from '../../services/entitlement.service';
 
 export class AssociationsService {
   // ── Public: register new association + first admin ───────────────────────────
@@ -80,12 +83,37 @@ export class AssociationsService {
       });
     }
 
+    // 6. Tell the platform owner (PLATFORM_ALERT_EMAILS). Never holds up or fails the sign-up.
+    void this.alertPlatformOwner(result.association, result.admin);
+
     return {
       association_id:   result.association.id,
       association_name: result.association.name,
       admin_phone:      result.admin.phone,
       admin_name:       result.admin.name,
     };
+  }
+
+  /** The "new sign-up" email to the platform owner (the kit's newTenantAlert, shared with VendorGate and Quayly). */
+  async alertPlatformOwner(
+    association: { id: string; name: string; city?: string | null; state?: string | null },
+    admin: { name: string; phone: string; email?: string | null },
+  ): Promise<void> {
+    const to = platformAlertRecipients();
+    if (!to.length) return;
+    const msg = newTenantAlert({
+      product: 'SmartAppt Gold',
+      tenant: association.name,
+      owner: { name: admin.name, phone: admin.phone, email: admin.email ?? null },
+      plan: 'Free trial',
+      trialEndsAt: new Date(Date.now() + TRIAL_DAYS * 86_400_000),
+      place: [association.city, association.state].filter(Boolean).join(', ') || null,
+      link: process.env.FRONTEND_URL ? `${process.env.FRONTEND_URL.replace(/\/$/, '')}/admin/associations/${association.id}` : null,
+    });
+    for (const address of to) {
+      try { await sendTextEmail(address, msg.subject, msg.text); }
+      catch (err) { logger.error('Platform sign-up alert not sent', { to: address, association_id: association.id, error: (err as Error).message }); }
+    }
   }
 
   // ── SUPER_USER: list all associations (excludes SUPER_USER system placeholder) ─
