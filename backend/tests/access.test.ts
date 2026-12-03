@@ -89,7 +89,7 @@ describe('Administration → Roles (as VendorGate)', () => {
     expect(mine).toEqual(expect.arrayContaining(['maintenance.manage', 'dues.dashboard']));
     const assigned = (await as(b.manager).get(`${API}/roles/assignments`)).body.data;
     expect(assigned[who.id].sort()).toEqual([resident.id, made.body.data.id].sort());
-    await as(b.manager).delete(`${API}/roles/${made.body.data.id}`).expect(422);
+    await as(b.manager).del(`${API}/roles/${made.body.data.id}`).expect(422);
   });
 
   it('the Manager keeps Users and roles, built-in roles cannot be deleted, and a manager cannot remove their own access', async () => {
@@ -97,7 +97,7 @@ describe('Administration → Roles (as VendorGate)', () => {
     const manager = roles.find((x) => x.key === 'MANAGER')!;
     const saved = await as(b.manager).patch(`${API}/roles/${manager.id}`, { permissions: ['dues.view'] }).expect(200);
     expect(saved.body.data.permissions).toEqual(expect.arrayContaining(['dues.view', 'users.manage']));
-    await as(b.manager).delete(`${API}/roles/${manager.id}`).expect(422);
+    await as(b.manager).del(`${API}/roles/${manager.id}`).expect(422);
     const resident = roles.find((x) => x.key === 'RESIDENT')!;
     await as(b.manager).put(`${API}/roles/users/${b.manager.id}`, { roleIds: [resident.id] }).expect(422);
     await as(a.manager).patch(`${API}/roles/${manager.id}`, { name: 'Boss' }).expect(404);
