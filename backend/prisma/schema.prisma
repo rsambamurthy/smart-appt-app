@@ -257,6 +257,7 @@ model Association {
   compliance_items    ComplianceItem[]
   chat_channels       ChatChannel[]
   integration_api_keys IntegrationApiKey[]
+  roles                Role[]
 
   @@map("associations")
 }
@@ -420,6 +421,7 @@ model User {
   @@index([unit_id])
   @@index([role])
   @@map("users")
+  role_grants    UserRoleGrant[]
 }
 
 model UserInvite {
@@ -2434,4 +2436,39 @@ model IntegrationApiKey {
 
   @@index([association_id])
   @@map("integration_api_keys")
+}
+
+/// A role in one association: a name and the permissions it bundles (lib/permissions.ts). The five built-in roles
+/// (MANAGER, TREASURER, COMMITTEE, RESIDENT, GATE_STAFF) are created on first use from the association's old Web Menu
+/// by Role settings; an association may change them and add its own. `approvals` are the approval levels the role
+/// acts on (e.g. "expenses") — approval authority is not a permission.
+model Role {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  association_id String          @db.Uuid
+  association    Association     @relation(fields: [association_id], references: [id], onDelete: Cascade)
+  key            String          @db.VarChar(40)
+  name           String          @db.VarChar(80)
+  description    String?         @db.VarChar(300)
+  permissions    String[]        @db.VarChar(60)
+  approvals      String[]        @default([]) @db.VarChar(40)
+  built_in       Boolean         @default(false)
+  created_at     DateTime        @default(now()) @db.Timestamptz
+  updated_at     DateTime        @updatedAt @db.Timestamptz
+  grants         UserRoleGrant[]
+
+  @@unique([association_id, key])
+  @@map("roles")
+}
+
+/// The roles a person holds (several allowed). A person with none holds the built-in role named by users.role.
+model UserRoleGrant {
+  user_id    String   @db.Uuid
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  role_id    String   @db.Uuid
+  role       Role     @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  created_at DateTime @default(now()) @db.Timestamptz
+
+  @@id([user_id, role_id])
+  @@index([role_id])
+  @@map("user_roles")
 }

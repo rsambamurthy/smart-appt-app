@@ -63,7 +63,7 @@ const GROUPS: { name: string; rows: Row[] }[] = [
     { code: 'reports.view', label: 'Insights', roles: [M, T, C], items: ['reports_insights'] },
   ] },
   { name: 'Administration', rows: [
-    { code: 'users.manage', label: 'Users, residents and roles', roles: [M], items: ['admin_users', 'system_web_menu', 'system_mobile_menu'] },
+    { code: 'users.manage', label: 'Users, residents and roles', roles: [M], items: ['admin_users', 'admin_roles', 'system_web_menu', 'system_mobile_menu'] },
     { code: 'settings.manage', label: 'Association settings and the expense threshold', roles: [M], items: ['expense_threshold'] },
     { code: 'branding.manage', label: 'Branding of the apps', roles: [], items: ['system_branding'] },
     { code: 'integrations.manage', label: 'API keys and webhooks', roles: [M], items: ['system_integration_keys'] },
@@ -73,11 +73,21 @@ const GROUPS: { name: string; rows: Row[] }[] = [
 
 const ROWS = GROUPS.flatMap((g) => g.rows);
 
+const ROLE_TEXT: Record<BuiltInRole, { name: string; description: string }> = {
+  MANAGER: { name: 'Manager', description: 'Runs the association day to day: flats, people, roles and settings' },
+  TREASURER: { name: 'Treasurer', description: 'Dues, receipts, expenses and the books' },
+  COMMITTEE: { name: 'Committee member', description: 'Sees the accounts, runs meetings and approves expenses' },
+  RESIDENT: { name: 'Resident', description: 'Own bills, visitors, service requests and announcements' },
+  GATE_STAFF: { name: 'Gate staff', description: 'Gate dashboard: visitors, deliveries, entry and exit' },
+};
+export const builtInRoleText = (key: string) => ROLE_TEXT[key as BuiltInRole];
+
 export const permissions = definePermissions({
   groups: GROUPS.map((g) => ({ name: g.name, items: g.rows.map(({ code, label, requires }) => ({ code, label, requires })) })),
   roles: BUILT_IN_ROLES.map((key) => ({
     key,
-    name: { MANAGER: 'Manager', TREASURER: 'Treasurer', COMMITTEE: 'Committee member', RESIDENT: 'Resident', GATE_STAFF: 'Gate staff' }[key],
+    name: ROLE_TEXT[key].name,
+    description: ROLE_TEXT[key].description,
     permissions: ROWS.filter((r) => r.roles.includes(key)).map((r) => r.code),
   })),
 });
@@ -88,8 +98,13 @@ export const MENU_ITEM_PERMISSION: Record<string, Permission> = Object.fromEntri
   ROWS.flatMap((r) => (r.items ?? []).map((i) => [i, r.code as Permission])),
 );
 
-/** Approval levels (not permissions): the Web Menu item that says which roles approve, and its default. */
-export const APPROVERS = { expenses: { item: 'expense_approval', roles: [C] as BuiltInRole[] } } as const;
+/** Approval levels (not permissions): the Web Menu item that said which roles approve, its default, and its wording. */
+export const APPROVERS = { expenses: { item: 'expense_approval', roles: [C] as BuiltInRole[], label: 'Approve expenses above the threshold' } } as const;
+export type Approval = keyof typeof APPROVERS;
+/** Sidebar / feature items that follow an approval level instead of a permission. */
+export const MENU_ITEM_APPROVAL: Record<string, Approval> = Object.fromEntries(
+  (Object.entries(APPROVERS) as [Approval, (typeof APPROVERS)[Approval]][]).map(([k, a]) => [a.item, k]),
+);
 
 /** Web Menu settings of one association: role → item → on/off (only the cells someone changed). */
 export type MenuOverrides = Record<string, Record<string, boolean>>;

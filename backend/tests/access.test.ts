@@ -49,12 +49,58 @@ describe('permissions', () => {
     expect(t.body.data.groups.map((g: { name: string }) => g.name)).toContain('Administration');
   });
 
-  it('switching a Web Menu item off for a role takes the permission away on the server', async () => {
-    await as(a.manager).get(`${API}/accounting/journal/pnl`).expect((res) => { if (res.status === 403) throw new Error('manager refused'); });
-    await prisma.menuGroupConfig.create({ data: { association_id: a.manager.association_id, group_id: 'pnl', role: 'COMMITTEE', enabled: false } });
+  it("an association's old Web Menu settings become its built-in roles' permissions", async () => {
+    const aid = a.manager.association_id;
+    await prisma.role.deleteMany({ where: { association_id: aid } });
+    await prisma.menuGroupConfig.create({ data: { association_id: aid, group_id: 'pnl', role: 'COMMITTEE', enabled: false } });
     const r = await as(a.committee).get(`${API}/accounting/journal/ledger/all`);
     expect(r.status).toBe(403);
     expect(r.body.code).toBe('FORBIDDEN');
-    await prisma.menuGroupConfig.deleteMany({ where: { association_id: a.manager.association_id } });
+    const committee = await prisma.role.findUniqueOrThrow({ where: { association_id_key: { association_id: aid, key: 'COMMITTEE' } } });
+    expect(committee.permissions).not.toContain('accounting.view');
+    expect(committee.approvals).toEqual(['expenses']);
+    await prisma.menuGroupConfig.deleteMany({ where: { association_id: aid } });
+    await prisma.role.update({ where: { id: committee.id }, data: { permissions: [...committee.permissions, 'accounting.view'] } });
+  });
+});
+
+describe('Administration → Roles (as VendorGate)', () => {
+  it('lists the five built-in roles with their permissions and who holds them', async () => {
+    const r = await as(b.manager).get(`${API}/roles`).expect(200);
+    expect(r.body.data.roles.map((x: { key: string }) => x.key)).toEqual(['MANAGER', 'TREASURER', 'COMMITTEE', 'RESIDENT', 'GATE_STAFF']);
+    const t = r.body.data.roles.find((x: { key: string }) => x.key === 'TREASURER');
+    expect(t.permissions).toEqual(expect.arrayContaining(['dues.manage', 'dues.config']));
+    expect(t.users).toBe(1);
+    await as(b.treasurer).get(`${API}/roles`).expect(403);
+  });
+
+  it('a new role with chosen permissions, given to a resident beside their own role', async () => {
+    const made = await as(b.manager).post(`${API}/roles`, { name: 'Facility manager', description: 'Looks after service requests', permissions: ['maintenance.manage'] }).expect(201);
+    expect(made.body.data.permissions).toEqual(['maintenance.view', 'maintenance.manage']);
+    const roles = (await as(b.manager).get(`${API}/roles`)).body.data.roles as { id: string; key: string }[];
+    const resident = roles.find((x) => x.key === 'RESIDENT')!;
+    const who = b.residents[0];
+    await as(who).get(`${API}/maintenance/dashboard`).expect(403);
+    const saved = await as(b.manager).put(`${API}/roles/users/${who.id}`, { roleIds: [resident.id, made.body.data.id] }).expect(200);
+    expect(saved.body.data.main).toBe('RESIDENT');
+    expect((await as(who).get(`${API}/maintenance/dashboard`)).status).toBe(200);
+    await as(who).put(`${API}/dues/config`, {}).expect(403);
+    const mine = (await as(who).get(`${API}/system/permissions`)).body.data.permissions;
+    expect(mine).toEqual(expect.arrayContaining(['maintenance.manage', 'dues.dashboard']));
+    const assigned = (await as(b.manager).get(`${API}/roles/assignments`)).body.data;
+    expect(assigned[who.id].sort()).toEqual([resident.id, made.body.data.id].sort());
+    await as(b.manager).del(`${API}/roles/${made.body.data.id}`).expect(422);
+  });
+
+  it('the Manager keeps Users and roles, built-in roles cannot be deleted, and a manager cannot remove their own access', async () => {
+    const roles = (await as(b.manager).get(`${API}/roles`)).body.data.roles as { id: string; key: string; permissions: string[] }[];
+    const manager = roles.find((x) => x.key === 'MANAGER')!;
+    const saved = await as(b.manager).patch(`${API}/roles/${manager.id}`, { permissions: ['dues.view'] }).expect(200);
+    expect(saved.body.data.permissions).toEqual(expect.arrayContaining(['dues.view', 'users.manage']));
+    await as(b.manager).del(`${API}/roles/${manager.id}`).expect(422);
+    const resident = roles.find((x) => x.key === 'RESIDENT')!;
+    await as(b.manager).put(`${API}/roles/users/${b.manager.id}`, { roleIds: [resident.id] }).expect(422);
+    await as(a.manager).patch(`${API}/roles/${manager.id}`, { name: 'Boss' }).expect(404);
+    await as(b.manager).patch(`${API}/roles/${manager.id}`, { permissions: manager.permissions }).expect(200);
   });
 });

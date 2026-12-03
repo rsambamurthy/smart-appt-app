@@ -6,7 +6,7 @@ import { clearCredentials } from '../../features/auth/authSlice';
 import { useLogoutMutation } from '../../store/api/authApi';
 import { baseApi } from '../../store/api/baseApi';
 import { useTheme, PRESETS, type ThemePreset } from '../../contexts/ThemeContext';
-import { useGetMenuConfigQuery } from '../../store/api/systemApi';
+import { usePermissions } from '../../hooks/usePermissions';
 import { IS_NATIVE } from '../../hooks/usePlatform';
 import { useEntitlements } from '../../hooks/useEntitlements';
 import type { ModuleKey } from '../../store/api/subscriptionsApi';
@@ -20,7 +20,7 @@ export interface NavItem {
   roles: string[];
   dot: string;
   end?: boolean;
-  // Present in this catalogue (so Web Menu Configuration and requireMenuFeature
+  // Present in this catalogue (so its permission gates the feature, same as any other item)
   // can gate it per-role, same as any other item) but never drawn as its own
   // sidebar link — for a feature that lives inside another item's page rather
   // than at its own destination. See 'expense_approval' below.
@@ -40,13 +40,9 @@ export interface NavGroup {
 const ALL_ROLES = ['SUPER_USER', 'MANAGER', 'RESIDENT', 'COMMITTEE', 'TREASURER', 'GATE_STAFF'];
 
 /**
- * The web menu, and the roles each item defaults to.
- *
- * Exported because the Web Menu by Role screen configures exactly this list.
- * That screen used to keep its own copy, which had drifted badly: twenty-four
- * live menu items could not be configured at all — the whole of Governance,
- * Arrears, Statement, Late Payment Penalty, Trial Balance, FY Closure — while
- * five items it did offer no longer existed. One array now, read by both.
+ * The web menu. An item whose id is in the server's MENU_ITEM_PERMISSION (backend/src/lib/permissions.ts) shows when
+ * the person holds that permission (Administration → Roles); the others — a person's own pages — show for the roles
+ * they list. `roles` on a permission item is only the built-in roles' default, kept for reference.
  */
 export const NAV_GROUPS: NavGroup[] = [
   {
@@ -62,14 +58,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'chart_of_accounts',   label: 'Chart of Accounts',  path: '/accounting/chart-of-accounts',  roles: ['SUPER_USER', 'MANAGER', 'TREASURER'],                   dot: '#2563eb', end: true },
       { id: 'business_partners',   label: 'Business Partners',  path: '/accounting/business-partners',  roles: ['SUPER_USER', 'MANAGER', 'TREASURER'],                   dot: '#0891b2', end: true },
       { id: 'recurring_expenses',  label: 'Recurring Expenses', path: '/expenses/recurring',             roles: ['SUPER_USER', 'TREASURER', 'MANAGER'],                   dot: '#0095db', end: true },
-      // The amount above which an expense needs Treasurer/Committee (and
-      // Manager, for high-value items) approval instead of being recorded
-      // immediately. MANAGER here is only the default — unlike most items in
-      // this file, the backend enforces this same Web Menu Configuration
-      // decision too (requireMenuFeature, not a fixed requireRoles list), so
-      // reassigning it to e.g. COMMITTEE from that screen is a real access
-      // change, not just a sidebar one. See admin.schema.ts on the backend
-      // for what the page actually edits.
+      // The amount above which an expense needs approval instead of being recorded immediately (settings.manage).
       { id: 'expense_threshold',   label: 'Expenses Threshold', path: '/admin/expense-approval',        roles: ['SUPER_USER', 'MANAGER'],                                dot: '#dc2626', end: true },
     ],
   },
@@ -85,18 +74,15 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'system',
-    label: 'System Settings',
+    label: 'Administration',
     icon: '🔧',
     roles: ['SUPER_USER', 'MANAGER'],
     items: [
-      { id: 'system_web_menu',      label: 'Web Menu by Role',      path: '/admin/web-menu',       roles: ['SUPER_USER', 'MANAGER'], dot: '#0095db', end: true },
+      { id: 'admin_roles',          label: 'Roles',                 path: '/admin/roles',          roles: ['SUPER_USER', 'MANAGER'], dot: '#0095db', end: true },
       { id: 'system_mobile_menu',   label: 'Mobile Menu by Role',   path: '/admin/mobile-menu',    roles: ['SUPER_USER', 'MANAGER'], dot: '#7c3aed', end: true },
       { id: 'system_audit_log',     label: 'Audit Trail',           path: '/admin/audit-log',      roles: ['SUPER_USER', 'MANAGER'], dot: '#dc2626', end: true },
-      // SUPER_USER only by default — deliberately, unlike the three items
-      // above. Branding is an access right a super user grants to a manager
-      // per association (via Web Menu by Role), not something every manager
-      // has out of the box. The backend enforces the same split independently
-      // (system.routes.ts / system.controller.ts).
+      // SUPER_USER only by default. Branding (permission branding.manage) is granted to an association by the
+      // platform, not chosen by the association on its Roles screen.
       { id: 'system_branding',      label: 'Branding',              path: '/admin/branding',       roles: ['SUPER_USER'], dot: '#f59e0b', end: true },
       // Lets a Manager generate/revoke scoped credentials for an outside
       // service (the BPM/workflow tool) to call specific SmartAppt actions
@@ -144,15 +130,9 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'journal_entries', label: 'Journal Entries', path: '/accounting/journal',        roles: ['SUPER_USER', 'MANAGER', 'TREASURER', 'COMMITTEE'], dot: '#7c3aed', end: true },
       // Not a page of its own — the Approve/Reject action shown on a
-      // Pending Approval entry inside Journal Entries (a Cash/Bank/JV entry
-      // to an Expenses account over threshold; see journal.service.ts). Whose
-      // role(s) may act on it is this same per-association Web Menu decision
-      // as everything else here, not a role I get to hardcode — COMMITTEE is
-      // only the default that applies until a Manager configures otherwise
-      // (e.g. handing it to Manager instead, or adding Manager alongside
-      // Committee). Enforced on the backend by requireMenuFeatureOrApiKeyScope
-      // (menu-access.ts), which also leaves the BPM tool's own scoped
-      // Integration API Key call to expenses:approve untouched.
+      // Pending Approval entry inside Journal Entries (a Cash/Bank/JV entry to an Expenses account over threshold).
+      // Who may act is an approval level on roles ("Approves expenses" on Administration → Roles; Committee by
+      // default), not a permission — the server's approver('expenses').
       { id: 'expense_approval', label: 'Approve Expenses', path: '/accounting/journal',      roles: ['SUPER_USER', 'COMMITTEE'],                          dot: '#f59e0b', end: true, sidebarHidden: true },
       // Also not a page of its own — creating/editing a voucher (the "+ New"
       // button and Edit action) inside Journal Entries. Viewing the page and
@@ -244,8 +224,7 @@ function WebLayout({ children }: { children: React.ReactNode }) {
   const themeRef = useRef<HTMLDivElement>(null);
 
   const role = user?.role ?? '';
-  const { data: menuConfigData } = useGetMenuConfigQuery();
-  const menuConfig = menuConfigData?.data;
+  const { showsItem } = usePermissions();
   const { canSee, expiring, lapsed } = useEntitlements();
 
   // Super User is a platform administrator, not a day-to-day association user.
@@ -273,7 +252,7 @@ function WebLayout({ children }: { children: React.ReactNode }) {
     governance: 'GOVERNANCE',
   };
 
-  // Build visible groups: group-level role gate removed so Super User can grant any item to any role
+  // Build visible groups: an item shows when the person holds its permission
   const visibleGroups = NAV_GROUPS
     .filter((g) => !(role === 'SUPER_USER' && SUPER_USER_HIDDEN_GROUPS.includes(g.id)))
     .filter((g) => {
@@ -283,11 +262,8 @@ function WebLayout({ children }: { children: React.ReactNode }) {
     .map((g) => ({
       ...g,
       items: g.items.filter((i) => {
-        if (i.sidebarHidden) return false;                  // configurable, but never its own link
-        if (role === 'SUPER_USER') return true;            // SUPER_USER always sees all
-        const stored = menuConfig?.[role]?.[i.id];
-        if (stored !== undefined) return stored;           // use Super User's config if set
-        return i.roles.includes(role);                    // fall back to coded defaults
+        if (i.sidebarHidden) return false;                  // a feature inside another page, never its own link
+        return showsItem(i);                               // its permission (Administration → Roles), else its roles
       }),
     }))
     .filter((g) => g.items.length > 0);
