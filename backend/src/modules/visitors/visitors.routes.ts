@@ -1,13 +1,11 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { UserRole } from '@prisma/client';
 import { authenticate } from '../../middleware/auth';
-import { requireRoles } from '../../middleware/rbac';
-import { requireMenuFeature } from '../../middleware/menu-access';
 import { visitorsService } from './visitors.service';
 import { parsePagination } from '../../utils/helpers';
 import { UnprocessableError } from '../../utils/errors';
 import { AuthRequest } from '../../types';
+import { can } from '../../middleware/permissions';
 
 const router = Router();
 router.use(authenticate);
@@ -27,7 +25,7 @@ router.post('/preapprove', async (req: AuthRequest, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.post('/walkin', requireRoles(UserRole.GATE_STAFF), async (req: AuthRequest, res, next) => {
+router.post('/walkin', can('visitors.gate'), async (req: AuthRequest, res, next) => {
   try { res.status(201).json(await visitorsService.walkIn(req.user!.association_id, req.user!.id, req.body)); }
   catch (err) { next(err); }
 });
@@ -42,7 +40,7 @@ router.post('/walkin', requireRoles(UserRole.GATE_STAFF), async (req: AuthReques
 // Manager actually restrict it per role later, which no endpoint here could
 // do before. (Write actions — walk-in, approve, check-in/out — remain
 // role-restricted, unchanged.)
-router.get('/log', requireMenuFeature('visitors_log', UserRole.MANAGER, UserRole.GATE_STAFF, UserRole.RESIDENT, UserRole.COMMITTEE, UserRole.TREASURER), async (req: AuthRequest, res, next) => {
+router.get('/log', can('visitors.view'), async (req: AuthRequest, res, next) => {
   try {
     const { cursor, limit } = parsePagination(req.query as never);
     res.json(await visitorsService.getLog(req.user!.association_id, {
@@ -82,18 +80,18 @@ router.patch('/frequent/:id', async (req: AuthRequest, res, next) => {
 
 // ── Gate console ──────────────────────────────────────────────────────────────
 // Declared before '/:id' routes so 'gate' is never read as a visitor id.
-router.get('/gate/units', requireMenuFeature('visitors_gate', UserRole.GATE_STAFF), async (req: AuthRequest, res, next) => {
+router.get('/gate/units', can('visitors.gate'), async (req: AuthRequest, res, next) => {
   try { res.json(await visitorsService.getGateUnits(req.user!.association_id)); }
   catch (err) { next(err); }
 });
 
-router.get('/gate/board', requireMenuFeature('visitors_gate', UserRole.GATE_STAFF), async (req: AuthRequest, res, next) => {
+router.get('/gate/board', can('visitors.gate'), async (req: AuthRequest, res, next) => {
   try { res.json(await visitorsService.getGateBoard(req.user!.association_id)); }
   catch (err) { next(err); }
 });
 
 // ── Deliveries ────────────────────────────────────────────────────────────────
-router.post('/delivery', requireRoles(UserRole.GATE_STAFF), async (req: AuthRequest, res, next) => {
+router.post('/delivery', can('visitors.gate'), async (req: AuthRequest, res, next) => {
   try {
     const { unit_id, provider, handling } = req.body ?? {};
     if (!unit_id)  throw new UnprocessableError('Choose the flat the delivery is for.');
@@ -105,13 +103,13 @@ router.post('/delivery', requireRoles(UserRole.GATE_STAFF), async (req: AuthRequ
   } catch (err) { next(err); }
 });
 
-router.post('/:id/collected', requireRoles(UserRole.GATE_STAFF), async (req: AuthRequest, res, next) => {
+router.post('/:id/collected', can('visitors.gate'), async (req: AuthRequest, res, next) => {
   try { res.json(await visitorsService.markDeliveryCollected(req.user!.association_id, req.params['id'] as string)); }
   catch (err) { next(err); }
 });
 
 // ── Visitor photo ─────────────────────────────────────────────────────────────
-router.post('/:id/photo', requireRoles(UserRole.GATE_STAFF), photoUpload.single('photo'), async (req: AuthRequest, res, next) => {
+router.post('/:id/photo', can('visitors.gate'), photoUpload.single('photo'), async (req: AuthRequest, res, next) => {
   try {
     const file = (req as never as { file?: { buffer: Buffer; mimetype: string } }).file;
     if (!file) throw new UnprocessableError('No photo was uploaded.');
@@ -136,12 +134,12 @@ router.get('/:id/photo', async (req: AuthRequest, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.post('/emergency', requireRoles(UserRole.GATE_STAFF), async (req: AuthRequest, res, next) => {
+router.post('/emergency', can('visitors.gate'), async (req: AuthRequest, res, next) => {
   try { res.json(await visitorsService.triggerEmergency(req.user!.association_id, req.user!.id, req.body)); }
   catch (err) { next(err); }
 });
 
-router.get('/qr/:token', requireRoles(UserRole.GATE_STAFF), async (req: AuthRequest, res, next) => {
+router.get('/qr/:token', can('visitors.gate'), async (req: AuthRequest, res, next) => {
   try { res.json(await visitorsService.lookupByQr(req.user!.association_id, req.params['token'])); }
   catch (err) { next(err); }
 });
@@ -151,12 +149,12 @@ router.post('/:id/approve', async (req: AuthRequest, res, next) => {
   catch (err) { next(err); }
 });
 
-router.post('/:id/entry', requireRoles(UserRole.GATE_STAFF), async (req: AuthRequest, res, next) => {
+router.post('/:id/entry', can('visitors.gate'), async (req: AuthRequest, res, next) => {
   try { res.json(await visitorsService.recordEntry(req.user!.association_id, req.params['id'])); }
   catch (err) { next(err); }
 });
 
-router.post('/:id/exit', requireRoles(UserRole.GATE_STAFF), async (req: AuthRequest, res, next) => {
+router.post('/:id/exit', can('visitors.gate'), async (req: AuthRequest, res, next) => {
   try { res.json(await visitorsService.recordExit(req.user!.association_id, req.params['id'])); }
   catch (err) { next(err); }
 });

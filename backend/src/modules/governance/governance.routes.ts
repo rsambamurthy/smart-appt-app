@@ -4,8 +4,6 @@ import {
   ElectionStatus,
 } from '@prisma/client';
 import { authenticate } from '../../middleware/auth';
-import { requireRoles } from '../../middleware/rbac';
-import { requireMenuFeature } from '../../middleware/menu-access';
 import { requireModule, requireModuleFull } from '../../middleware/entitlement';
 import { AuthRequest } from '../../types';
 import { UnprocessableError, ForbiddenError } from '../../utils/errors';
@@ -14,6 +12,7 @@ import { committeeService } from './committee.service';
 import { membershipService } from './membership.service';
 import { electionService } from './election.service';
 import { complianceService } from './compliance.service';
+import { can } from '../../middleware/permissions';
 
 const router = Router();
 router.use(authenticate);
@@ -54,12 +53,12 @@ const requireUnit = (req: AuthRequest): string => {
 
 // ── Settings ──────────────────────────────────────────────────────────────────
 
-router.get('/config', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.get('/config', can('governance.view'), async (req: AuthRequest, res, next) => {
   try { res.json(await governanceService.getConfig(req.user!.association_id)); }
   catch (err) { next(err); }
 });
 
-router.patch('/config', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), async (req: AuthRequest, res, next) => {
+router.patch('/config', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try { res.json(await governanceService.updateConfig(req.user!.association_id, req.body ?? {})); }
   catch (err) { next(err); }
 });
@@ -77,7 +76,7 @@ router.get('/meetings/my', async (req: AuthRequest, res, next) => {
 
 // ── Meetings ──────────────────────────────────────────────────────────────────
 
-router.get('/meetings', requireMenuFeature('gov_meetings', UserRole.MANAGER, UserRole.COMMITTEE), async (req: AuthRequest, res, next) => {
+router.get('/meetings', can('governance.view'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await governanceService.listMeetings(req.user!.association_id, {
       status:   req.query['status'] as string,
@@ -97,7 +96,7 @@ router.get('/meetings/:id', async (req: AuthRequest, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.post('/meetings', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.post('/meetings', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     const { title, meeting_type, scheduled_at, committee_id } = req.body ?? {};
     if (!title?.trim())  throw new UnprocessableError('Give the meeting a title.');
@@ -123,7 +122,7 @@ router.post('/meetings', requireRoles(...organiserRoles), async (req: AuthReques
   } catch (err) { next(err); }
 });
 
-router.patch('/meetings/:id', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.patch('/meetings/:id', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await governanceService.updateMeeting(
       req.user!.association_id, req.params['id'] as string, req.body ?? {},
@@ -131,7 +130,7 @@ router.patch('/meetings/:id', requireRoles(...organiserRoles), async (req: AuthR
   } catch (err) { next(err); }
 });
 
-router.post('/meetings/:id/notice', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.post('/meetings/:id/notice', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await governanceService.issueNotice(
       req.user!.association_id, req.params['id'] as string, req.user!.id,
@@ -139,7 +138,7 @@ router.post('/meetings/:id/notice', requireRoles(...organiserRoles), async (req:
   } catch (err) { next(err); }
 });
 
-router.post('/meetings/:id/status', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.post('/meetings/:id/status', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await governanceService.setStatus(
       req.user!.association_id, req.params['id'] as string,
@@ -150,7 +149,7 @@ router.post('/meetings/:id/status', requireRoles(...organiserRoles), async (req:
 
 // ── Agenda ────────────────────────────────────────────────────────────────────
 
-router.post('/meetings/:id/agenda', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.post('/meetings/:id/agenda', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     if (!req.body?.title?.trim()) throw new UnprocessableError('Give the agenda item a title.');
     res.status(201).json(await governanceService.addAgendaItem(
@@ -159,7 +158,7 @@ router.post('/meetings/:id/agenda', requireRoles(...organiserRoles), async (req:
   } catch (err) { next(err); }
 });
 
-router.patch('/agenda/:itemId', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.patch('/agenda/:itemId', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await governanceService.updateAgendaItem(
       req.user!.association_id, req.params['itemId'] as string, req.body ?? {},
@@ -167,7 +166,7 @@ router.patch('/agenda/:itemId', requireRoles(...organiserRoles), async (req: Aut
   } catch (err) { next(err); }
 });
 
-router.delete('/agenda/:itemId', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.delete('/agenda/:itemId', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await governanceService.deleteAgendaItem(
       req.user!.association_id, req.params['itemId'] as string,
@@ -187,7 +186,7 @@ router.post('/meetings/:id/rsvp', async (req: AuthRequest, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.get('/meetings/:id/register', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.get('/meetings/:id/register', can('governance.view'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await governanceService.attendanceRegister(
       req.user!.association_id, req.params['id'] as string,
@@ -195,7 +194,7 @@ router.get('/meetings/:id/register', requireRoles(...organiserRoles), async (req
   } catch (err) { next(err); }
 });
 
-router.post('/meetings/:id/attendance', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.post('/meetings/:id/attendance', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     const { unit_id, user_id, attended } = req.body ?? {};
     res.json(await governanceService.markAttendance(
@@ -207,7 +206,7 @@ router.post('/meetings/:id/attendance', requireRoles(...organiserRoles), async (
 
 // ── Voting ────────────────────────────────────────────────────────────────────
 
-router.post('/agenda/:itemId/open', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.post('/agenda/:itemId/open', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await governanceService.openVoting(
       req.user!.association_id, req.params['itemId'] as string, req.user!.id,
@@ -215,7 +214,7 @@ router.post('/agenda/:itemId/open', requireRoles(...organiserRoles), async (req:
   } catch (err) { next(err); }
 });
 
-router.post('/agenda/:itemId/close', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.post('/agenda/:itemId/close', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await governanceService.closeVoting(
       req.user!.association_id, req.params['itemId'] as string, req.user!.id,
@@ -235,7 +234,7 @@ router.post('/agenda/:itemId/vote', async (req: AuthRequest, res, next) => {
 
 /** Who voted how. Refused for a secret ballot. Producing the record is output. */
 router.get('/agenda/:itemId/votes',
-  requireModuleFull(ModuleKey.GOVERNANCE), requireRoles(...organiserRoles),
+  requireModuleFull(ModuleKey.GOVERNANCE), can('governance.view'),
   async (req: AuthRequest, res, next) => {
     try {
       res.json(await governanceService.voteBreakdown(
@@ -261,12 +260,12 @@ router.get('/committees/:id/members', async (req: AuthRequest, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.post('/committees', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), async (req: AuthRequest, res, next) => {
+router.post('/committees', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try { res.status(201).json(await committeeService.create(req.user!.association_id, req.body ?? {})); }
   catch (err) { next(err); }
 });
 
-router.patch('/committees/:id', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), async (req: AuthRequest, res, next) => {
+router.patch('/committees/:id', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await committeeService.update(
       req.user!.association_id, req.params['id'] as string, req.body ?? {},
@@ -274,7 +273,7 @@ router.patch('/committees/:id', requireRoles(UserRole.MANAGER, UserRole.SUPER_US
   } catch (err) { next(err); }
 });
 
-router.post('/committees/:id/members', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), async (req: AuthRequest, res, next) => {
+router.post('/committees/:id/members', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     const { user_id, is_convenor } = req.body ?? {};
     if (!user_id) throw new UnprocessableError('Choose who to appoint.');
@@ -284,7 +283,7 @@ router.post('/committees/:id/members', requireRoles(UserRole.MANAGER, UserRole.S
   } catch (err) { next(err); }
 });
 
-router.delete('/committees/:id/members/:userId', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), async (req: AuthRequest, res, next) => {
+router.delete('/committees/:id/members/:userId', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await committeeService.endMembership(
       req.user!.association_id, req.params['id'] as string, req.params['userId'] as string,
@@ -296,7 +295,7 @@ router.delete('/committees/:id/members/:userId', requireRoles(UserRole.MANAGER, 
 // Readable by organisers; editable by the manager. An obligation is the
 // association's, not one person's, so the committee can see what is outstanding.
 
-router.get('/compliance', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.get('/compliance', can('governance.view'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await complianceService.list(req.user!.association_id, {
       openOnly: req.query['open'] === 'true',
@@ -309,12 +308,12 @@ router.get('/compliance', requireRoles(...organiserRoles), async (req: AuthReque
 // organiserRoles never did; using it here fixes a real bug, not just converts
 // one: TREASURER could already reach this page (nav + RoleRoute both admit
 // it), and this GET call was 403ing on load.
-router.get('/compliance/items', requireMenuFeature('gov_compliance', UserRole.MANAGER, UserRole.COMMITTEE, UserRole.TREASURER), async (req: AuthRequest, res, next) => {
+router.get('/compliance/items', can('governance.view'), async (req: AuthRequest, res, next) => {
   try { res.json(await complianceService.listItemsWithStatus(req.user!.association_id)); }
   catch (err) { next(err); }
 });
 
-router.get('/compliance/items/:itemId', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.get('/compliance/items/:itemId', can('governance.view'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await complianceService.getItem(
       req.user!.association_id, req.params['itemId'] as string,
@@ -322,7 +321,7 @@ router.get('/compliance/items/:itemId', requireRoles(...organiserRoles), async (
   } catch (err) { next(err); }
 });
 
-router.post('/compliance/items', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), async (req: AuthRequest, res, next) => {
+router.post('/compliance/items', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.status(201).json(await complianceService.createItem(
       req.user!.association_id, req.user!.id, req.body ?? {},
@@ -330,7 +329,7 @@ router.post('/compliance/items', requireRoles(UserRole.MANAGER, UserRole.SUPER_U
   } catch (err) { next(err); }
 });
 
-router.patch('/compliance/items/:itemId', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), async (req: AuthRequest, res, next) => {
+router.patch('/compliance/items/:itemId', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await complianceService.updateItem(
       req.user!.association_id, req.params['itemId'] as string, req.body ?? {},
@@ -339,12 +338,12 @@ router.patch('/compliance/items/:itemId', requireRoles(UserRole.MANAGER, UserRol
 });
 
 /** Fill in any missing due dates. Safe to call repeatedly. */
-router.post('/compliance/generate', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), async (req: AuthRequest, res, next) => {
+router.post('/compliance/generate', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try { res.json(await complianceService.generateAll(req.user!.association_id)); }
   catch (err) { next(err); }
 });
 
-router.post('/compliance/:occurrenceId/complete', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.post('/compliance/:occurrenceId/complete', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await complianceService.complete(
       req.user!.association_id, req.params['occurrenceId'] as string,
@@ -353,7 +352,7 @@ router.post('/compliance/:occurrenceId/complete', requireRoles(...organiserRoles
   } catch (err) { next(err); }
 });
 
-router.post('/compliance/:occurrenceId/reopen', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.post('/compliance/:occurrenceId/reopen', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await complianceService.reopen(
       req.user!.association_id, req.params['occurrenceId'] as string, req.user!.id,
@@ -379,7 +378,7 @@ router.get('/elections/:id', async (req: AuthRequest, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.post('/elections', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), async (req: AuthRequest, res, next) => {
+router.post('/elections', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     const { committee_id, title, seats, term_starts_on, term_ends_on } = req.body ?? {};
     if (!committee_id)   throw new UnprocessableError('Which committee is being elected?');
@@ -393,7 +392,7 @@ router.post('/elections', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), a
   } catch (err) { next(err); }
 });
 
-router.post('/elections/:id/status', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.post('/elections/:id/status', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await electionService.setStatus(
       req.user!.association_id, req.params['id'] as string,
@@ -403,7 +402,7 @@ router.post('/elections/:id/status', requireRoles(...organiserRoles), async (req
 });
 
 /** Declaring replaces the committee roster, so it is manager-only. */
-router.post('/elections/:id/declare', requireRoles(UserRole.MANAGER, UserRole.SUPER_USER), async (req: AuthRequest, res, next) => {
+router.post('/elections/:id/declare', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await electionService.declare(
       req.user!.association_id, req.params['id'] as string, req.user!.id,
@@ -475,9 +474,8 @@ router.post('/elections/:id/ballot', async (req: AuthRequest, res, next) => {
 // Editing is manager-only. Membership is a legal record, not an operational
 // one — a committee member should not be able to change who owns a flat.
 
-const registrar = [UserRole.MANAGER, UserRole.SUPER_USER];
 
-router.get('/register', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.get('/register', can('governance.view'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await membershipService.list(req.user!.association_id, {
       q:        req.query['q'] as string,
@@ -486,7 +484,7 @@ router.get('/register', requireRoles(...organiserRoles), async (req: AuthRequest
   } catch (err) { next(err); }
 });
 
-router.get('/register/units/:unitId', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.get('/register/units/:unitId', can('governance.view'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await membershipService.getForUnit(
       req.user!.association_id, req.params['unitId'] as string,
@@ -495,7 +493,7 @@ router.get('/register/units/:unitId', requireRoles(...organiserRoles), async (re
 });
 
 /** Admit a member to a flat that has none. */
-router.post('/register/units/:unitId', requireRoles(...registrar), async (req: AuthRequest, res, next) => {
+router.post('/register/units/:unitId', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.status(201).json(await membershipService.admit(
       req.user!.association_id, req.params['unitId'] as string, req.user!.id, req.body ?? {},
@@ -504,7 +502,7 @@ router.post('/register/units/:unitId', requireRoles(...registrar), async (req: A
 });
 
 /** Transfer: closes the outgoing membership and opens the incoming one. */
-router.post('/register/units/:unitId/transfer', requireRoles(...registrar), async (req: AuthRequest, res, next) => {
+router.post('/register/units/:unitId/transfer', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.status(201).json(await membershipService.transfer(
       req.user!.association_id, req.params['unitId'] as string, req.user!.id, req.body ?? {},
@@ -512,7 +510,7 @@ router.post('/register/units/:unitId/transfer', requireRoles(...registrar), asyn
   } catch (err) { next(err); }
 });
 
-router.patch('/register/:membershipId', requireRoles(...registrar), async (req: AuthRequest, res, next) => {
+router.patch('/register/:membershipId', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await membershipService.update(
       req.user!.association_id, req.params['membershipId'] as string, req.body ?? {},
@@ -522,7 +520,7 @@ router.patch('/register/:membershipId', requireRoles(...registrar), async (req: 
 
 // ── Holders ───────────────────────────────────────────────────────────────────
 
-router.post('/register/:membershipId/holders', requireRoles(...registrar), async (req: AuthRequest, res, next) => {
+router.post('/register/:membershipId/holders', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.status(201).json(await membershipService.addHolder(
       req.user!.association_id, req.params['membershipId'] as string, req.body ?? {},
@@ -531,7 +529,7 @@ router.post('/register/:membershipId/holders', requireRoles(...registrar), async
 });
 
 /** Move the vote to a different joint holder. */
-router.post('/register/:membershipId/holders/:holderId/primary', requireRoles(...registrar), async (req: AuthRequest, res, next) => {
+router.post('/register/:membershipId/holders/:holderId/primary', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await membershipService.setPrimary(
       req.user!.association_id, req.params['membershipId'] as string, req.params['holderId'] as string,
@@ -539,7 +537,7 @@ router.post('/register/:membershipId/holders/:holderId/primary', requireRoles(..
   } catch (err) { next(err); }
 });
 
-router.delete('/register/:membershipId/holders/:holderId', requireRoles(...registrar), async (req: AuthRequest, res, next) => {
+router.delete('/register/:membershipId/holders/:holderId', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await membershipService.removeHolder(
       req.user!.association_id, req.params['membershipId'] as string, req.params['holderId'] as string,
@@ -549,7 +547,7 @@ router.delete('/register/:membershipId/holders/:holderId', requireRoles(...regis
 
 // ── Nominees ──────────────────────────────────────────────────────────────────
 
-router.post('/register/:membershipId/nominees', requireRoles(...registrar), async (req: AuthRequest, res, next) => {
+router.post('/register/:membershipId/nominees', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.status(201).json(await membershipService.addNominee(
       req.user!.association_id, req.params['membershipId'] as string, req.body ?? {},
@@ -557,7 +555,7 @@ router.post('/register/:membershipId/nominees', requireRoles(...registrar), asyn
   } catch (err) { next(err); }
 });
 
-router.delete('/register/:membershipId/nominees/:nomineeId', requireRoles(...registrar), async (req: AuthRequest, res, next) => {
+router.delete('/register/:membershipId/nominees/:nomineeId', can('governance.admin'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await membershipService.removeNominee(
       req.user!.association_id, req.params['membershipId'] as string, req.params['nomineeId'] as string,
@@ -567,7 +565,7 @@ router.delete('/register/:membershipId/nominees/:nomineeId', requireRoles(...reg
 
 // ── Minutes ───────────────────────────────────────────────────────────────────
 
-router.put('/meetings/:id/minutes', requireRoles(...organiserRoles), async (req: AuthRequest, res, next) => {
+router.put('/meetings/:id/minutes', can('governance.organise'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await governanceService.saveMinutes(
       req.user!.association_id, req.params['id'] as string,

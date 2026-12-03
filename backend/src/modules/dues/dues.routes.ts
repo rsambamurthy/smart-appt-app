@@ -10,11 +10,9 @@ import { AuthRequest } from '../../types';
 import { NotFoundError, UnprocessableError } from '../../utils/errors';
 import { paymentUploadController } from './payment-upload.controller';
 import { authenticate } from '../../middleware/auth';
-import { requireRoles } from '../../middleware/rbac';
-import { requireMenuFeature } from '../../middleware/menu-access';
-import { requireRolesOrApiKeyScope } from '../../middleware/api-key-scope';
 import { actorAssociationId, actorUserId } from '../../utils/request-actor';
 import { validate } from '../../middleware/validate';
+import { can } from '../../middleware/permissions';
 import {
   duesConfigSchema, generateBillsSchema, rollbackBillsSchema, offlinePaymentSchema,
   initiatePaymentSchema, createLevySchema, undoPaymentSchema,
@@ -22,7 +20,6 @@ import {
 } from './dues.schema';
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
-const treasurerOrManagerRoles = [UserRole.SUPER_USER, UserRole.TREASURER, UserRole.MANAGER];
 
 // ── WhatsApp webhook — no auth, must sit ABOVE router.use(authenticate) ──────
 //
@@ -53,25 +50,25 @@ router.post('/payments/webhook', (req, res, next) =>
 
 router.use(authenticate);
 
-router.get('/config', requireMenuFeature('dues_config', UserRole.TREASURER), (req, res, next) =>
+router.get('/config', can('dues.config'), (req, res, next) =>
   duesController.getConfig(req as never, res, next));
 
-router.put('/config', requireRoles(UserRole.TREASURER), validate(duesConfigSchema), (req, res, next) =>
+router.put('/config', can('dues.config'), validate(duesConfigSchema), (req, res, next) =>
   duesController.upsertConfig(req as never, res, next));
 
-router.get('/razorpay-config', requireMenuFeature('razorpay_config', UserRole.TREASURER), (req, res, next) =>
+router.get('/razorpay-config', can('dues.config'), (req, res, next) =>
   duesController.getRazorpayConfig(req as never, res, next));
 
-router.put('/razorpay-config', requireRoles(UserRole.TREASURER), (req, res, next) =>
+router.put('/razorpay-config', can('dues.config'), (req, res, next) =>
   duesController.saveRazorpayConfig(req as never, res, next));
 
-router.post('/bills/generate', requireRoles(UserRole.TREASURER, UserRole.MANAGER), validate(generateBillsSchema), (req, res, next) =>
+router.post('/bills/generate', can('dues.manage'), validate(generateBillsSchema), (req, res, next) =>
   duesController.generateBills(req as never, res, next));
 
-router.post('/bills/rollback', requireRoles(UserRole.TREASURER, UserRole.MANAGER), validate(rollbackBillsSchema), (req, res, next) =>
+router.post('/bills/rollback', can('dues.manage'), validate(rollbackBillsSchema), (req, res, next) =>
   duesController.rollbackBills(req as never, res, next));
 
-router.get('/bills', requireMenuFeature('dues_bills', UserRole.TREASURER, UserRole.COMMITTEE, UserRole.MANAGER), (req, res, next) =>
+router.get('/bills', can('dues.view'), (req, res, next) =>
   duesController.listBills(req as never, res, next));
 
 // All authenticated users can view their own bills (mobile app — no role difference)
@@ -85,37 +82,37 @@ router.post('/payments/initiate', validate(initiatePaymentSchema), (req, res, ne
 router.post('/payments/verify', (req, res, next) =>
   duesController.verifyPayment(req as never, res, next));
 
-router.post('/payments/offline', requireRoles(UserRole.TREASURER, UserRole.MANAGER), validate(offlinePaymentSchema), (req, res, next) =>
+router.post('/payments/offline', can('dues.manage'), validate(offlinePaymentSchema), (req, res, next) =>
   duesController.offlinePayment(req as never, res, next));
 
-router.post('/payments/:id/undo', requireRoles(UserRole.TREASURER, UserRole.MANAGER), validate(undoPaymentSchema), (req, res, next) =>
+router.post('/payments/:id/undo', can('dues.manage'), validate(undoPaymentSchema), (req, res, next) =>
   duesController.undoPayment(req as never, res, next));
 
 // ── Bulk Payment Upload ───────────────────────────────────────────────────────
-router.get('/payments/upload/template', requireRoles(...treasurerOrManagerRoles), (req, res, next) =>
+router.get('/payments/upload/template', can('dues.manage'), (req, res, next) =>
   paymentUploadController.downloadTemplate(req, res, next));
 
-router.post('/payments/upload/preview', requireRoles(...treasurerOrManagerRoles), upload.single('file'), (req, res, next) =>
+router.post('/payments/upload/preview', can('dues.manage'), upload.single('file'), (req, res, next) =>
   paymentUploadController.previewUpload(req as never, res, next));
 
-router.post('/payments/upload/apply', requireRoles(...treasurerOrManagerRoles), (req, res, next) =>
+router.post('/payments/upload/apply', can('dues.manage'), (req, res, next) =>
   paymentUploadController.applyUpload(req as never, res, next));
 
-router.get('/arrears', requireMenuFeature('dues_arrears', UserRole.TREASURER, UserRole.COMMITTEE, UserRole.MANAGER), (req, res, next) =>
+router.get('/arrears', can('dues.view'), (req, res, next) =>
   duesController.arrears(req as never, res, next));
 
-router.post('/levy', requireRoles(UserRole.TREASURER, UserRole.MANAGER), validate(createLevySchema), (req, res, next) =>
+router.post('/levy', can('dues.manage'), validate(createLevySchema), (req, res, next) =>
   duesController.createLevy(req as never, res, next));
 
-router.get('/dashboard', requireRoles(UserRole.TREASURER, UserRole.COMMITTEE, UserRole.MANAGER, UserRole.RESIDENT), (req, res, next) =>
+router.get('/dashboard', can('dues.dashboard'), (req, res, next) =>
   duesController.dashboard(req as never, res, next));
 
 
 // ── One-Time Dues ────────────────────────────────────────────────────────────
-const treasurerOrManager = requireRoles(UserRole.TREASURER, UserRole.MANAGER);
-const treasurerOrCommittee = requireRoles(UserRole.TREASURER, UserRole.COMMITTEE, UserRole.MANAGER);
+const treasurerOrManager = can('dues.manage');
+const treasurerOrCommittee = can('dues.view');
 
-router.get('/one-time-dues', requireMenuFeature('dues_one_time', UserRole.TREASURER, UserRole.COMMITTEE, UserRole.MANAGER), (req, res, next) =>
+router.get('/one-time-dues', can('dues.view'), (req, res, next) =>
   duesController.listOneTimeDues(req as never, res, next));
 
 router.post('/one-time-dues', treasurerOrManager, validate(oneTimeDueSchema), (req, res, next) =>
@@ -133,7 +130,7 @@ router.delete('/one-time-dues/:id', treasurerOrManager, (req, res, next) =>
 router.post('/one-time-dues/:id/generate-bills', treasurerOrManager, validate(generateOneTimeDueBillsSchema), (req, res, next) =>
   duesController.generateOneTimeDueBills(req as never, res, next));
 
-router.delete('/one-time-dues/:id/bills', requireRoles(UserRole.TREASURER), (req, res, next) =>
+router.delete('/one-time-dues/:id/bills', can('dues.delete'), (req, res, next) =>
   duesController.deleteOneTimeDueBills(req as never, res, next));
 
 router.post('/one-time-dues/:id/close', treasurerOrManager, (req, res, next) =>
@@ -146,7 +143,7 @@ router.post('/one-time-dues/:id/close', treasurerOrManager, (req, res, next) =>
 // of every charge and every payment, which a bare arrears figure cannot give.
 
 /** Every flat's balance as at a date — the arrears list. */
-router.get('/statement', requireMenuFeature('dues_statement', UserRole.TREASURER, UserRole.MANAGER, UserRole.COMMITTEE), async (req: AuthRequest, res, next) => {
+router.get('/statement', can('dues.view'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await statementService.summary(
       req.user!.association_id, req.query['as_of'] as string,
@@ -190,7 +187,7 @@ router.get('/statement/:unitId', async (req: AuthRequest, res, next) => {
 // is the honest place for it.
 
 /** What would be charged if the run were applied now. Charges nothing. */
-router.get('/penalties/preview', requireMenuFeature('dues_penalties', UserRole.TREASURER, UserRole.MANAGER), async (req: AuthRequest, res, next) => {
+router.get('/penalties/preview', can('dues.manage'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await penaltyService.preview(
       req.user!.association_id, req.query['as_of'] as string,
@@ -199,7 +196,7 @@ router.get('/penalties/preview', requireMenuFeature('dues_penalties', UserRole.T
 });
 
 /** Charge the listed bills. Omission is how the review screen excludes a flat. */
-router.post('/penalties/apply', requireRoles(...treasurerOrManagerRoles), async (req: AuthRequest, res, next) => {
+router.post('/penalties/apply', can('dues.manage'), async (req: AuthRequest, res, next) => {
   try {
     const billIds = req.body?.bill_ids;
     if (!Array.isArray(billIds) || billIds.some((b: unknown) => typeof b !== 'string')) {
@@ -212,7 +209,7 @@ router.post('/penalties/apply', requireRoles(...treasurerOrManagerRoles), async 
 });
 
 /** Every penalty on one flat, charged and waived alike. */
-router.get('/penalties/unit/:unitId', requireRoles(...treasurerOrManagerRoles), async (req: AuthRequest, res, next) => {
+router.get('/penalties/unit/:unitId', can('dues.manage'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await penaltyService.history(
       req.user!.association_id, req.params['unitId'] as string,
@@ -228,7 +225,7 @@ router.get('/penalties/unit/:unitId', requireRoles(...treasurerOrManagerRoles), 
  * key has no UserRole for the service's own internal check to test against;
  * waive() treats a null userRole as "already authorized by the route".
  */
-router.post('/penalties/:id/waive', requireRolesOrApiKeyScope('dues:waive_penalty', UserRole.TREASURER, UserRole.MANAGER), async (req: AuthRequest, res, next) => {
+router.post('/penalties/:id/waive', can('dues.manage', { apiScope: 'dues:waive_penalty' }), async (req: AuthRequest, res, next) => {
   try {
     // The role check (for a real user) lives in the service: it is part of
     // the rule, not part of the routing, and the service is what the test
@@ -254,13 +251,13 @@ router.get('/upi/config', async (req: AuthRequest, res, next) => {
 });
 
 /** Bank accounts that could collect UPI, and which one is selected. */
-router.get('/upi/accounts', requireRoles(...treasurerOrManagerRoles), async (req: AuthRequest, res, next) => {
+router.get('/upi/accounts', can('dues.manage'), async (req: AuthRequest, res, next) => {
   try { res.json(await upiService.collectionAccounts(req.user!.association_id)); }
   catch (err) { next(err); }
 });
 
 /** Set the UPI ID and payee name on one bank account. */
-router.put('/upi/accounts/:bpId', requireRoles(...treasurerOrManagerRoles), async (req: AuthRequest, res, next) => {
+router.put('/upi/accounts/:bpId', can('dues.manage'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await upiService.saveBankUpi(
       req.user!.association_id, req.params['bpId'] as string, req.body ?? {}, req.user!.id,
@@ -269,7 +266,7 @@ router.put('/upi/accounts/:bpId', requireRoles(...treasurerOrManagerRoles), asyn
 });
 
 /** Choose which bank account collects dues by UPI. */
-router.put('/upi/config', requireRoles(...treasurerOrManagerRoles), async (req: AuthRequest, res, next) => {
+router.put('/upi/config', can('dues.manage'), async (req: AuthRequest, res, next) => {
   try {
     res.json(await upiService.selectCollectionAccount(
       req.user!.association_id, req.body?.bank_bp_id ?? null, req.user!.id,
@@ -314,7 +311,7 @@ router.get('/upi/claims/mine', async (req: AuthRequest, res, next) => {
 });
 
 /** The treasurer's queue. */
-router.get('/upi/claims', requireMenuFeature('dues_upi_claims', UserRole.TREASURER, UserRole.MANAGER), async (req: AuthRequest, res, next) => {
+router.get('/upi/claims', can('dues.manage'), async (req: AuthRequest, res, next) => {
   try {
     const status = req.query['status'] as string | undefined;
     res.json(await upiService.pending(

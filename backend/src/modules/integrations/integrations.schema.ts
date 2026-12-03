@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 // The complete set of actions an Integration API Key can ever be scoped to.
 // Deliberately a closed list — adding a new one is a code change (a new
-// requireRolesOrApiKeyScope call on the specific endpoint it protects), never
+// the `{ apiScope }` option of can() call on the specific endpoint it protects), never
 // something a key's creator can invent from the admin screen.
 export const API_KEY_SCOPES = [
   'expenses:approve',

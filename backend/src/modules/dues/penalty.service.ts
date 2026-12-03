@@ -349,7 +349,7 @@ export class PenaltyService {
     associationId: string,
     userId:        string | null,
     // null when this request authenticated via a scoped Integration API Key
-    // rather than a real user — requireRolesOrApiKeyScope (dues.routes.ts)
+    // rather than a real user — the `{ apiScope }` option of can() (dues.routes.ts)
     // has already authorized it in that case, so there's no role left here
     // to check against.
     userRole:      UserRole | null,

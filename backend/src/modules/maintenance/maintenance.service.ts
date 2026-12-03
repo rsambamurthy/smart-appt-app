@@ -171,7 +171,7 @@ export class MaintenanceService {
             to_status: body.status,
             changed_by: performedBy,
             // performedBy is null exactly when this ran via a scoped
-            // Integration API Key (requireRolesOrApiKeyScope on this route)
+            // Integration API Key (the `{ apiScope }` option of can() on this route)
             // rather than a real user — same actor-label fallback as
             // AuditLog uses for the same case.
             changed_by_label: performedBy ? null : (getContext().actorLabel ?? null),

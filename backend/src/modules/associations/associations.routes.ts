@@ -1,14 +1,13 @@
 import { Router } from 'express';
 import { associationsController } from './associations.controller';
 import { authenticate } from '../../middleware/auth';
-import { requireRoles } from '../../middleware/rbac';
 import { validate } from '../../middleware/validate';
 import { registerAssociationSchema, updateAssociationSchema } from './associations.schema';
-import { UserRole } from '@prisma/client';
+import { platformOnly } from '../../middleware/permissions';
 
 const router = Router();
 
-const superUserOnly = [authenticate, requireRoles(UserRole.SUPER_USER)];
+const superUserOnly = [authenticate, platformOnly];
 
 // ── Public ────────────────────────────────────────────────────────────────────
 router.post('/register', validate(registerAssociationSchema), associationsController.register);
