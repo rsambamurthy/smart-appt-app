@@ -1,27 +1,18 @@
 import { Router } from 'express';
-import { UserRole } from '@prisma/client';
 import { authenticate } from '../../middleware/auth';
-import { requireRoles } from '../../middleware/rbac';
-import { requireMenuFeature } from '../../middleware/menu-access';
 import { validate } from '../../middleware/validate';
 import { updateAssociationConfigSchema } from './admin.schema';
 import prisma from '../../config/database';
 import { AuthRequest } from '../../types';
+import { can } from '../../middleware/permissions';
 
 const router = Router();
 router.use(authenticate);
 
-// GET & PUT /admin/config
-//
-// Gated by requireMenuFeature rather than a fixed requireRoles list: which
-// role(s) may actually view/change this — not just see its sidebar link —
-// is a call for this association's own Manager to make via Web Menu
-// Configuration (itemId 'expense_threshold', see Layout.tsx), not
-// something to hardcode here. MANAGER is only the *default* that applies
-// until a Manager explicitly configures something else — e.g. handing this
-// to COMMITTEE instead, or adding it alongside MANAGER — for associations
-// where Committee, not Manager, owns financial policy like this.
-router.get('/config', requireMenuFeature('expense_threshold', UserRole.MANAGER, UserRole.TREASURER), async (req: AuthRequest, res, next) => {
+// GET & PUT /admin/config (the association's settings, e.g. the expense threshold).
+// Reading: whoever manages expenses (expenses.manage: Manager and Treasurer by default); changing: settings.manage
+// (Manager by default, switched by the Web Menu item 'expense_threshold').
+router.get('/config', can('expenses.manage'), async (req: AuthRequest, res, next) => {
   try {
     const config = await prisma.associationConfig.findUnique({ where: { association_id: req.user!.association_id } });
     res.json({ data: config });
@@ -34,7 +25,7 @@ router.get('/config', requireMenuFeature('expense_threshold', UserRole.MANAGER, 
 // reach this route it is guaranteed to already exist. (An upsert here used
 // to crash on every partial body — see admin.schema.ts for the story.) The
 // validate() call whitelists exactly which fields this endpoint may touch.
-router.put('/config', requireMenuFeature('expense_threshold', UserRole.MANAGER), validate(updateAssociationConfigSchema), async (req: AuthRequest, res, next) => {
+router.put('/config', can('settings.manage'), validate(updateAssociationConfigSchema), async (req: AuthRequest, res, next) => {
   try {
     const config = await prisma.associationConfig.update({
       where: { association_id: req.user!.association_id },
@@ -45,7 +36,7 @@ router.put('/config', requireMenuFeature('expense_threshold', UserRole.MANAGER),
 });
 
 // GET /admin/vendors
-router.get('/vendors', requireRoles(UserRole.MANAGER, UserRole.TREASURER), async (req: AuthRequest, res, next) => {
+router.get('/vendors', can('accounting.post'), async (req: AuthRequest, res, next) => {
   try {
     const vendors = await prisma.vendor.findMany({ where: { association_id: req.user!.association_id, is_active: true } });
     res.json({ data: vendors });
@@ -53,7 +44,7 @@ router.get('/vendors', requireRoles(UserRole.MANAGER, UserRole.TREASURER), async
 });
 
 // POST /admin/vendors
-router.post('/vendors', requireRoles(UserRole.MANAGER, UserRole.TREASURER), async (req: AuthRequest, res, next) => {
+router.post('/vendors', can('accounting.post'), async (req: AuthRequest, res, next) => {
   try {
     const vendor = await prisma.vendor.create({
       data: { association_id: req.user!.association_id, ...req.body, created_by: req.user!.id },
@@ -63,7 +54,7 @@ router.post('/vendors', requireRoles(UserRole.MANAGER, UserRole.TREASURER), asyn
 });
 
 // GET /admin/audit-logs
-router.get('/audit-logs', requireRoles(UserRole.MANAGER), async (req: AuthRequest, res, next) => {
+router.get('/audit-logs', can('audit.view'), async (req: AuthRequest, res, next) => {
   try {
     const logs = await prisma.auditLog.findMany({
       where: { association_id: req.user!.association_id },

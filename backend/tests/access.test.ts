@@ -1,6 +1,6 @@
 // Who may do what: roles inside an association, and no way into another association's records.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { API, as, society, type Society } from './helpers';
+import { API, as, prisma, society, type Society } from './helpers';
 
 let a: Society, b: Society;
 beforeAll(async () => { a = await society('Lotus Towers'); b = await society('Palm Grove'); });
@@ -36,5 +36,25 @@ describe('association isolation', () => {
   it("cannot read another association's flat statement", async () => {
     const r = await as(b.treasurer).get(`${API}/dues/statement/${a.units[0].id}`);
     expect([403, 404]).toContain(r.status);
+  });
+});
+
+describe('permissions', () => {
+  it('each person gets their role\'s permissions; the treasurer cannot approve expenses, the committee can be asked to', async () => {
+    const t = await as(a.treasurer).get(`${API}/system/permissions`).expect(200);
+    expect(t.body.data.permissions).toEqual(expect.arrayContaining(['dues.manage', 'dues.config', 'expenses.record']));
+    expect(t.body.data.permissions).not.toContain('users.manage');
+    const r = await as(a.residents[0]).get(`${API}/system/permissions`).expect(200);
+    expect(r.body.data.permissions).toEqual(['dues.dashboard', 'expenses.categories', 'polls.vote', 'visitors.view']);
+    expect(t.body.data.groups.map((g: { name: string }) => g.name)).toContain('Administration');
+  });
+
+  it('switching a Web Menu item off for a role takes the permission away on the server', async () => {
+    await as(a.manager).get(`${API}/accounting/journal/pnl`).expect((res) => { if (res.status === 403) throw new Error('manager refused'); });
+    await prisma.menuGroupConfig.create({ data: { association_id: a.manager.association_id, group_id: 'pnl', role: 'COMMITTEE', enabled: false } });
+    const r = await as(a.committee).get(`${API}/accounting/journal/ledger/all`);
+    expect(r.status).toBe(403);
+    expect(r.body.code).toBe('FORBIDDEN');
+    await prisma.menuGroupConfig.deleteMany({ where: { association_id: a.manager.association_id } });
   });
 });

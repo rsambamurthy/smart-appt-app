@@ -5,7 +5,7 @@ import { AuthRequest } from '../types';
 // never neither (middleware/auth.ts's authenticate throws before that point).
 // These two helpers let a controller stay agnostic about which one it got,
 // for the small set of endpoints an API key is allowed to call at all (see
-// middleware/api-key-scope.ts's requireRolesOrApiKeyScope).
+// middleware/permissions.ts's the `{ apiScope }` option of can()).
 
 /** The association a request acts within, whichever way it authenticated. */
 export function actorAssociationId(req: AuthRequest): string {

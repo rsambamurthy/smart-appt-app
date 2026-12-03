@@ -12,7 +12,7 @@ export interface AuthUser {
 
 /** The identity attached to a request authenticated by an Integration API Key
  * instead of a real user login — see middleware/auth.ts and
- * middleware/api-key-scope.ts. Deliberately has no `role`: a key is scoped to
+ * middleware/permissions.ts. Deliberately has no `role`: a key is scoped to
  * exact action scopes, never a role, so nothing downstream should ever branch
  * on "what role does this request have" for one of these. */
 export interface AuthApiKey {

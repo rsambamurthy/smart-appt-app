@@ -1,12 +1,12 @@
 import { Router } from 'express';
 import { ModuleKey, SubscriptionStatus, UserRole } from '@prisma/client';
 import { authenticate } from '../../middleware/auth';
-import { requireRoles } from '../../middleware/rbac';
 import { AuthRequest } from '../../types';
 import { UnprocessableError, NotFoundError } from '../../utils/errors';
 import { auditService } from '../../services/audit.service';
 import { AuditAction } from '@prisma/client';
 import prisma from '../../config/database';
+import { platformOnly } from '../../middleware/permissions';
 import {
   entitlementService, MODULE_CATALOG, ALL_MODULES, TRIAL_DAYS,
   WARN_WINDOW_DAYS, resolveAccess,
@@ -42,7 +42,7 @@ router.get('/mine', async (req: AuthRequest, res, next) => {
 });
 
 // ── Super user only, from here ────────────────────────────────────────────────
-router.use(requireRoles(UserRole.SUPER_USER));
+router.use(platformOnly);
 
 /**
  * The subscription console: associations with their module standing.

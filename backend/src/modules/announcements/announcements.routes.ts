@@ -1,12 +1,11 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { UserRole } from '@prisma/client';
 import { authenticate } from '../../middleware/auth';
-import { requireRoles } from '../../middleware/rbac';
 import { announcementsService } from './announcements.service';
 import { parsePagination } from '../../utils/helpers';
 import { AuthRequest } from '../../types';
 import { io } from '../../app';
+import { can } from '../../middleware/permissions';
 
 const router = Router();
 router.use(authenticate);
@@ -14,12 +13,12 @@ router.use(authenticate);
 const upload = multer({ storage: multer.memoryStorage(), limits: { files: 5, fileSize: 20 * 1024 * 1024 } });
 
 // ── Polls (must come before /:id wildcard) ────────────────────────────────────
-router.post('/polls', requireRoles(UserRole.MANAGER, UserRole.COMMITTEE), async (req: AuthRequest, res, next) => {
+router.post('/polls', can('announcements.post'), async (req: AuthRequest, res, next) => {
   try { res.status(201).json(await announcementsService.createPoll(req.user!.association_id, req.body, req.user!.id)); }
   catch (err) { next(err); }
 });
 
-router.post('/polls/:id/vote', requireRoles(UserRole.RESIDENT, UserRole.COMMITTEE), async (req: AuthRequest, res, next) => {
+router.post('/polls/:id/vote', can('polls.vote'), async (req: AuthRequest, res, next) => {
   try { res.json(await announcementsService.vote(req.user!.association_id, req.params['id'], req.user!.id, req.body.answer)); }
   catch (err) { next(err); }
 });
@@ -30,7 +29,7 @@ router.get('/polls/:id/results', async (req: AuthRequest, res, next) => {
 });
 
 // ── Documents (must come before /:id wildcard) ────────────────────────────────
-router.post('/documents', requireRoles(UserRole.MANAGER, UserRole.COMMITTEE), upload.single('file'), async (req: AuthRequest, res, next) => {
+router.post('/documents', can('announcements.post'), upload.single('file'), async (req: AuthRequest, res, next) => {
   try {
     const file = req.file ?? undefined;
     const fileInfo = file
@@ -45,7 +44,7 @@ router.get('/documents', async (req: AuthRequest, res, next) => {
   catch (err) { next(err); }
 });
 
-router.delete('/documents/:id', requireRoles(UserRole.MANAGER), async (req: AuthRequest, res, next) => {
+router.delete('/documents/:id', can('announcements.admin'), async (req: AuthRequest, res, next) => {
   try { res.json(await announcementsService.deactivateDocument(req.user!.association_id, req.params['id'])); }
   catch (err) { next(err); }
 });
@@ -67,7 +66,7 @@ router.get('/documents/:id/download', async (req: AuthRequest, res, next) => {
 });
 
 // ── Announcements ─────────────────────────────────────────────────────────────
-router.post('/', requireRoles(UserRole.MANAGER, UserRole.COMMITTEE), upload.array('files', 5), async (req: AuthRequest, res, next) => {
+router.post('/', can('announcements.post'), upload.array('files', 5), async (req: AuthRequest, res, next) => {
   try {
     const files = (req.files as Express.Multer.File[]) ?? [];
     const keys = files.map((f) => (f as unknown as { key: string }).key ?? f.originalname);
@@ -109,7 +108,7 @@ router.post('/:id/read', async (req: AuthRequest, res, next) => {
   catch (err) { next(err); }
 });
 
-router.get('/:id/reads', requireRoles(UserRole.MANAGER), async (req: AuthRequest, res, next) => {
+router.get('/:id/reads', can('announcements.admin'), async (req: AuthRequest, res, next) => {
   try { res.json(await announcementsService.getReadReceipts(req.user!.association_id, req.params['id'])); }
   catch (err) { next(err); }
 });

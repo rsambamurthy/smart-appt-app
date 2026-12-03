@@ -1,11 +1,9 @@
 import { Router } from 'express';
-import { UserRole } from '@prisma/client';
 import { AuthRequest } from '../../types';
 import { authenticate } from '../../middleware/auth';
-import { requireRoles } from '../../middleware/rbac';
-import { requireMenuFeature } from '../../middleware/menu-access';
 import { analyticsService } from './analytics.service';
 import logger from '../../utils/logger';
+import { can } from '../../middleware/permissions';
 
 const router = Router();
 router.use(authenticate);
@@ -17,7 +15,7 @@ router.use(authenticate);
  */
 router.get(
   '/insights',
-  requireMenuFeature('reports_insights', UserRole.TREASURER, UserRole.MANAGER, UserRole.COMMITTEE),
+  can('reports.view'),
   async (req: AuthRequest, res, next) => {
     try {
       const months = parseInt((req.query['months'] as string) ?? '6', 10);

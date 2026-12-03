@@ -1,11 +1,9 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { UserRole } from '@prisma/client';
 import { maintenanceController } from './maintenance.controller';
 import { authenticate } from '../../middleware/auth';
-import { requireRoles } from '../../middleware/rbac';
-import { requireRolesOrApiKeyScope } from '../../middleware/api-key-scope';
 import { validate } from '../../middleware/validate';
+import { can } from '../../middleware/permissions';
 import {
   createTicketSchema, assignTicketSchema, updateStatusSchema,
   feedbackSchema, listTicketsQuerySchema,
@@ -33,7 +31,7 @@ router.post(
 );
 
 // GET /maintenance/dashboard
-router.get('/dashboard', requireRoles(UserRole.MANAGER, UserRole.COMMITTEE), (req, res, next) =>
+router.get('/dashboard', can('maintenance.view'), (req, res, next) =>
   maintenanceController.dashboard(req as never, res, next));
 
 // GET /maintenance/my — all authenticated users can view their own tickets
@@ -43,7 +41,7 @@ router.get('/my', (req, res, next) =>
 // GET /maintenance
 router.get(
   '/',
-  requireRoles(UserRole.MANAGER, UserRole.COMMITTEE),
+  can('maintenance.view'),
   validate(listTicketsQuerySchema, 'query'),
   (req, res, next) => maintenanceController.list(req as never, res, next),
 );
@@ -55,7 +53,7 @@ router.get('/:id', (req, res, next) =>
 // PATCH /maintenance/:id/assign
 router.patch(
   '/:id/assign',
-  requireRoles(UserRole.MANAGER),
+  can('maintenance.manage'),
   validate(assignTicketSchema),
   (req, res, next) => maintenanceController.assign(req as never, res, next),
 );
@@ -66,7 +64,7 @@ router.patch(
 // approval steps clear.
 router.patch(
   '/:id/status',
-  requireRolesOrApiKeyScope('maintenance:update_ticket', UserRole.MANAGER, UserRole.GATE_STAFF),
+  can('maintenance.update', { apiScope: 'maintenance:update_ticket' }),
   validate(updateStatusSchema),
   (req, res, next) => maintenanceController.updateStatus(req as never, res, next),
 );
@@ -81,7 +79,7 @@ router.post(
 // DELETE /maintenance/:id — Manager only, and only once the ticket is CLOSED (see maintenanceService.deleteTicket)
 router.delete(
   '/:id',
-  requireRoles(UserRole.MANAGER),
+  can('maintenance.manage'),
   (req, res, next) => maintenanceController.remove(req as never, res, next),
 );
 

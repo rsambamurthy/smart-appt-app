@@ -12,7 +12,7 @@ router.use(authenticate);
 /**
  * Who chat is for.
  *
- * `requireRoles` (used everywhere else in this app) always waves SUPER_USER
+ * `can()` (used everywhere else in this app) always waves SUPER_USER
  * through, on the reasoning that a platform administrator can reach
  * anything. Chat is the one place that reasoning does not apply — a
  * platform administrator has no legitimate reason to read residents'
