@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { systemController } from './system.controller';
 import { authenticate } from '../../middleware/auth';
-import { can, permissionsOf } from '../../middleware/permissions';
-import { permissions } from '../../lib/permissions';
+import { approvalsOf, can, permissionsOf } from '../../middleware/permissions';
+import { MENU_ITEM_APPROVAL, MENU_ITEM_PERMISSION, permissions } from '../../lib/permissions';
 
 const router = Router();
 router.use(authenticate);
@@ -10,8 +10,8 @@ router.use(authenticate);
 // What the signed-in person may do, and the permission catalogue (screens show and hide by these).
 router.get('/permissions', async (req, res, next) => {
   try {
-    const mine = await permissionsOf(req as never);
-    res.json({ data: { permissions: [...mine], groups: permissions.groups, roles: permissions.roles } });
+    const [mine, approvals] = await Promise.all([permissionsOf(req as never), approvalsOf(req as never)]);
+    res.json({ data: { permissions: [...mine], approvals: [...approvals], groups: permissions.groups, menuItems: MENU_ITEM_PERMISSION, approvalItems: MENU_ITEM_APPROVAL } });
   } catch (err) { next(err); }
 });
 
@@ -21,16 +21,10 @@ router.get('/permissions', async (req, res, next) => {
 router.get('/menu-config', (req, res, next) =>
   systemController.getMenuConfig(req as never, res, next));
 
-// Configuring it is manager-and-up. The association a manager may touch is
-// their own, enforced in scopeAssociation rather than by the route, because
-// the id in the URL is a hint and never an authority.
-router.get('/menu-config/:associationId', can('users.manage'), (req, res, next) =>
-  systemController.getMenuConfigById(req as never, res, next));
+// Web Menu by Role is replaced by Administration → Roles (modules/roles); its settings were copied into each
+// association's built-in roles when they were first created.
 
-router.put('/menu-config/:associationId', can('users.manage'), (req, res, next) =>
-  systemController.saveMenuConfig(req as never, res, next));
 
-// Only SUPER_USER can modify
 
 
 // ── Mobile Config ─────────────────────────────────────────────────────────────

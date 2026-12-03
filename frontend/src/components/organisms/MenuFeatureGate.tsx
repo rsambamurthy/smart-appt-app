@@ -45,7 +45,7 @@ export default function MenuFeatureGate({ itemId, label, children }: Props) {
             padding: '1rem 1.25rem', background: '#fef2f2', border: '1px solid #fca5a5',
             borderRadius: 6, color: '#991b1b', fontSize: '0.9rem',
           }}>
-            {label} isn't enabled for your role. Ask your Manager to enable it under Web Menu Configuration if you need access.
+            You don't have access to {label}. Ask your Manager to add it to one of your roles under Administration → Roles.
           </div>
         </div>
       </Layout>

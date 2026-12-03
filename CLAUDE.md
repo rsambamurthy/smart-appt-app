@@ -48,12 +48,17 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
     `tickets.slaBreach`, `visitors.qrExpiry` on IST (Asia/Kolkata); a job's "today" is `istToday()` (`config/timezone.ts`, the kit's `calendarDay`), never `new Date()` + `setHours`, because the server clock is UTC. Never `node-cron` or
     `setInterval` for business work. `runBillGenerator` stays unscheduled until it is reconciled with
     `dues.autoGenerate`.
-- Access: every route checks a **permission**, never a role — `can('dues.manage')`, `approver('expenses')`,
-  `platformOnly` (`backend/src/middleware/permissions.ts`). The catalogue is `backend/src/lib/permissions.ts` (the kit's
-  `definePermissions`): codes, the built-in roles' defaults, and which Web Menu item switches each permission
-  (`rolePermissions`). Screens read `GET /api/v1/system/permissions`. Never add `requireRoles` or a role list to a route.
-  `tests/access/parity.test.ts` checks every route against `tests/fixtures/access-before.json`; a new route is added
-  there on purpose. Until Administration → Roles exists, Web Menu by Role is how an association changes a role.
+- Access, as VendorGate: every route checks a **permission**, never a role — `can('dues.manage')`,
+  `approver('expenses')`, `platformOnly` (`backend/src/middleware/permissions.ts`). The catalogue is
+  `backend/src/lib/permissions.ts` (the kit's `definePermissions`). Roles are per association (`roles`, `user_roles`;
+  `modules/roles`): the five built-in ones are created on first use from the old Web Menu by Role settings
+  (`ensureRoles`), associations add their own, a person can hold several (`users.role` stays their main role for the
+  apps), and approval levels are on roles (`approvals`). Screens: Administration → Roles (`pages/admin/RolesPage.tsx`)
+  and the roles on Manage Users, built from `@integrata/ui`'s `RoleCard` / `PermissionPicker` / `RolePicker`
+  (`@integrata/ui/roles.css`); the sidebar follows `GET /api/v1/system/permissions` (`hooks/usePermissions.ts`).
+  Never add `requireRoles` or a role list to a route. `tests/access/parity.test.ts` checks every route against
+  `tests/fixtures/access-before.json`; a new route is added there on purpose. `menu_group_config` is read only to
+  create roles; drop it in a later schema change.
 - Uploads of spreadsheets in the browser: one reader, `frontend/src/lib/spreadsheet.ts` (`readSheetRows`,
   `rowsAsObjects`; .xlsx through exceljs, .csv).
 - Journal entries: every posting and edit checks that its accounts and business partners belong to the association

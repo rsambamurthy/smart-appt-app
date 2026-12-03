@@ -7,34 +7,12 @@ import { scopeAssociation, editableRolesFor } from './menu-scope';
 
 export class SystemController {
   /**
-   * GET /system/menu-config — the caller's own association's web menu.
-   * Every authenticated user reads this: Layout needs it to draw the menu.
+   * GET /system/menu-config — the association's old Web Menu by Role settings, read-only. Kept for web pages loaded
+   * before the move to roles; the sidebar now follows permissions (GET /system/permissions). Drop with menu_group_config.
    */
   async getMenuConfig(req: AuthRequest, res: Response, next: NextFunction) {
     try { res.json(await systemService.getMenuConfig(req.user!.association_id)); }
     catch (err) { next(err); }
-  }
-
-  /** GET /system/menu-config/:associationId — super user, any association. */
-  async getMenuConfigById(req: AuthRequest, res: Response, next: NextFunction) {
-    try {
-      const associationId = scopeAssociation(req.user!, req.params['associationId']);
-      res.json({
-        ...(await systemService.getMenuConfig(associationId)),
-        association_id:  associationId,
-        editable_roles:  editableRolesFor(req.user!),
-      });
-    } catch (err) { next(err); }
-  }
-
-  async saveMenuConfig(req: AuthRequest, res: Response, next: NextFunction) {
-    try {
-      const associationId = scopeAssociation(req.user!, req.params['associationId']);
-      const items = (req.body?.items ?? req.body) as Array<{ group_id: string; role: string; enabled: boolean }>;
-      res.json(await systemService.saveMenuConfig(
-        associationId, Array.isArray(items) ? items : [], editableRolesFor(req.user!),
-      ));
-    } catch (err) { next(err); }
   }
 
   // ── Mobile Config ─────────────────────────────────────────────────────────────
