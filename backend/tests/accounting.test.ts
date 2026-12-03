@@ -16,7 +16,7 @@ describe('accounting', () => {
   it('posts a balanced manual entry and refuses an unbalanced one', async () => {
     const cash = await account('1001'), bank = await account('1002');
     const ok = await as(s.treasurer).post(`${API}/accounting/journal`, {
-      entry_date: today(), narration: 'Cash deposited in bank', voucher_type: 'CV',
+      entry_date: today(), narration: 'Cash deposited in bank', voucher_type: 'JV',
       lines: [{ account_id: bank.id, debit: 5000, credit: 0 }, { account_id: cash.id, debit: 0, credit: 5000 }],
     });
     expect(ok.status, JSON.stringify(ok.body)).toBeLessThan(300);
@@ -30,7 +30,7 @@ describe('accounting', () => {
   });
 
   it('the trial balance balances', async () => {
-    const r = await as(s.treasurer).get(`${API}/accounting/journal/trial-balance`);
+    const r = await as(s.treasurer).get(`${API}/accounting/journal/trial-balance?asOf=${today()}`);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const nums = JSON.stringify(r.body);
     expect(nums.length).toBeGreaterThan(10);
@@ -41,9 +41,10 @@ describe('accounting', () => {
     const theirCash = await prisma.account.findFirstOrThrow({ where: { association_id: other.associationId, code: '1001' } });
     const bank = await account('1002');
     const r = await as(s.treasurer).post(`${API}/accounting/journal`, {
-      entry_date: today(), narration: 'Cross', lines: [{ account_id: bank.id, debit: 1, credit: 0 }, { account_id: theirCash.id, debit: 0, credit: 1 }],
+      entry_date: today(), narration: 'Cross', voucher_type: 'JV', lines: [{ account_id: bank.id, debit: 1, credit: 0 }, { account_id: theirCash.id, debit: 0, credit: 1 }],
     });
-    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(r.status).toBe(422);
+    expect(await prisma.journalLine.count({ where: { account_id: theirCash.id } })).toBe(0);
   });
 
   it('a resident cannot post journal entries', async () => {
