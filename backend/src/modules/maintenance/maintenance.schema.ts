@@ -9,7 +9,7 @@ export const createTicketSchema = z.object({
 });
 
 export const assignTicketSchema = z.object({
-  assigned_to: z.string().uuid(),
+  assigned_to: z.guid(),
   sla_due_at: z.string().datetime().optional(),
   note: z.string().optional(),
 });
@@ -25,13 +25,13 @@ export const feedbackSchema = z.object({
 });
 
 export const listTicketsQuerySchema = z.object({
-  cursor: z.string().uuid().optional(),
+  cursor: z.guid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   status: z.nativeEnum(TicketStatus).optional(),
   category: z.nativeEnum(TicketCategory).optional(),
   priority: z.nativeEnum(TicketPriority).optional(),
-  unit_id: z.string().uuid().optional(),
-  assigned_to: z.string().uuid().optional(),
+  unit_id: z.guid().optional(),
+  assigned_to: z.guid().optional(),
   date_from: z.string().datetime().optional(),
   date_to: z.string().datetime().optional(),
 });

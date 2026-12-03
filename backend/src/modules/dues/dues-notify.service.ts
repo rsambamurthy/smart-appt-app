@@ -68,7 +68,7 @@ class DuesNotifyService {
       // payload. A top-level import leaves one of the two singletons undefined
       // depending on which module Node loads first — it happens to work until
       // an import order changes, and then fails at runtime rather than build.
-      const { upiService } = await import('./upi.service');
+      const { upiService } = await import('./upi.service.js');
 
       // Reuses the endpoint's own payload, so the PDF cannot disagree with the
       // screen about the amount or the payee. `notice` needs a caller identity

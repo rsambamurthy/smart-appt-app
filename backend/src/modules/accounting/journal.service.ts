@@ -65,6 +65,25 @@ function cashOrBankCode(paymentMode: string): string {
 
 class JournalService {
 
+  // ── Every account and business partner on the lines belongs to this association ──
+  // Checked for every posting (post()) and every edit (updateEntry()). Without it, an entry could be written against
+  // another association's ledger by sending that association's account id.
+  private async assertOwnLines(
+    associationId: string,
+    lines: { account_id: string; business_partner_id?: string | null }[],
+    db: Prisma.TransactionClient | typeof prisma = prisma,
+  ) {
+    const accountIds = [...new Set(lines.map((l) => l.account_id))];
+    const partnerIds = [...new Set(lines.map((l) => l.business_partner_id).filter((x): x is string => !!x))];
+    const [ownAccounts, ownPartners] = await Promise.all([
+      db.account.count({ where: { id: { in: accountIds }, association_id: associationId } }),
+      partnerIds.length ? db.businessPartner.count({ where: { id: { in: partnerIds }, association_id: associationId } }) : 0,
+    ]);
+    if (ownAccounts !== accountIds.length || ownPartners !== partnerIds.length) {
+      throw new UnprocessableError('One of the accounts or business partners on this entry was not found.');
+    }
+  }
+
   // ── Validate control account lines have a business partner ───────────────────
   private async validateControlAccounts(
     lines: { account_id: string; business_partner_id?: string | null }[],
@@ -231,6 +250,9 @@ class JournalService {
     }
 
     const db = opts.client ?? prisma;
+
+    await this.assertOwnLines(associationId, opts.lines, db);
+
     const financial_year  = await getFY(associationId, opts.entry_date);
     const reference_code  = await nextReferenceCode(associationId, opts.voucher_type, financial_year, db);
 
@@ -2085,6 +2107,7 @@ class JournalService {
       );
     }
 
+    await this.assertOwnLines(associationId, body.lines);
     await this.validateControlAccounts(body.lines);
 
     const voucherType = body.voucher_type
@@ -2335,6 +2358,7 @@ class JournalService {
       );
     }
 
+    await this.assertOwnLines(associationId, body.lines);
     await this.validateControlAccounts(body.lines);
 
     // Guard: cannot post to a closed financial year

@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import * as XLSX from 'xlsx';
+import { readSheetRows, rowsAsObjects } from '../../lib/spreadsheet';
 import Layout from '../../components/organisms/Layout';
 import PageSubHeader from '../../components/molecules/PageSubHeader';
 import SearchInput from '../../components/molecules/SearchInput';
@@ -129,13 +129,9 @@ function BulkImportModal({ onClose, onImport }: {
     const file = e.target.files?.[0];
     if (!file) return;
     setParseError('');
-    const reader = new FileReader();
-    reader.onload = (ev) => {
+    void (async () => {
       try {
-        const data = new Uint8Array(ev.target!.result as ArrayBuffer);
-        const wb = XLSX.read(data, { type: 'array' });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+        const jsonRows: Record<string, unknown>[] = rowsAsObjects(await readSheetRows(file));
         if (!jsonRows.length) { setParseError('No data rows found.'); return; }
         setRows(jsonRows.map((row, i) => ({
           _rowNum: i + 2,
@@ -151,8 +147,7 @@ function BulkImportModal({ onClose, onImport }: {
         })));
         setStep('preview');
       } catch { setParseError('Could not parse the file. Use a valid .xlsx or .csv file.'); }
-    };
-    reader.readAsArrayBuffer(file);
+    })();
   };
 
   const handleImport = async () => {

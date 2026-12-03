@@ -9,11 +9,11 @@ export const createAccountSchema = z.object({
   description:          z.string().max(255).optional().nullable(),
   sort_order:           z.number().int().optional().default(0),
   // Hierarchy
-  parent_id:            z.string().uuid().optional().nullable(),
+  parent_id:            z.guid().optional().nullable(),
   is_group:             z.boolean().optional().default(false),
   // Control account / sub-ledger
   is_control_account:   z.boolean().optional().default(false),
-  bp_type_id:           z.string().uuid().optional().nullable(),
+  bp_type_id:           z.guid().optional().nullable(),
   // Opening balance
   opening_balance:      z.number().optional().nullable(),
   opening_balance_type: z.nativeEnum(BalanceType).optional().nullable(),

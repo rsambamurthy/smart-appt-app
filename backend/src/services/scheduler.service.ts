@@ -1,11 +1,13 @@
-import cron from 'node-cron';
 import prisma from '../config/database';
 import { duesService } from '../modules/dues/dues.service';
 import logger from '../utils/logger';
 
-export function initScheduler() {
-  // Run every day at 00:05 to allow for any midnight DB/clock variance
-  cron.schedule('5 0 * * *', async () => {
+/**
+ * Bill auto-generation for associations that opted in (auto_generate_bills on, today = auto_generate_day).
+ * Runs daily at 00:05 UTC as the job `dues.autoGenerate` (jobs/queue.ts).
+ */
+export async function runAutoGenerateBills() {
+  {
     const today = new Date().getDate(); // day of month, 1–31
     logger.info(`[Scheduler] Auto-generate check — looking for associations scheduled on day ${today}`);
 
@@ -38,7 +40,5 @@ export function initScheduler() {
     } catch (err) {
       logger.error('[Scheduler] Fatal error in auto-generate cron', { error: (err as Error).message });
     }
-  });
-
-  logger.info('[Scheduler] Bill auto-generation cron initialized — runs daily at 00:05');
+  }
 }
