@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import { UserRole } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { setLedgerFetch } from '../src/modules/ledger/ledger.service';
+import { setLedgerFetch, syncAssociation } from '../src/modules/ledger/ledger.service';
 import { API, as, newPhone, prisma, society, type Society } from './helpers';
 
 type Call = { method: string; path: string; body: any; auth: string };
@@ -25,6 +25,8 @@ const fakeLedger = (async (url: string, init: RequestInit) => {
   if (c.path === '/api/v1/migration/vouchers') return json(200, { imported: c.body.vouchers.length, skipped: 0, problems: [] });
   if (c.path === '/api/v1/migration/years') return json(200, { years: c.body.years.map((y: any) => ({ financialYear: y.financialYear, status: y.status })) });
   if (c.path === '/api/v1/migration/finish') return json(200, { series: [] });
+  if (c.method === 'PUT' && c.path.startsWith('/api/v1/vouchers/external/')) return json(200, { result: 'CREATED', voucher: { id: crypto.randomUUID(), number: c.body.number, status: c.body.status } });
+  if (c.method === 'POST' && /^\/api\/v1\/vouchers\/external\/[^/]+\/cancel$/.test(c.path)) return json(200, { result: 'CANCELLED', voucher: null });
   if (c.path === '/api/v1/migration/compare') return json(200, { matches: true, asOf: c.body.asOf, from: c.body.from, totals: {}, accountDiffs: [], partyDiffs: [], partyDiffCount: 0 });
   return json(404, { error: 'Not found', code: 'NOT_FOUND' });
 }) as unknown as typeof fetch;
@@ -131,6 +133,103 @@ describe('Integrata Ledger: connect, migrate, compare', () => {
     expect(st.body.data.status).toBe('FAILED');
     expect(st.body.data.migration.error).toMatch(/could not be reached/);
     expect(st.body.data.books).toBe('GOLD');
+  });
+});
+
+describe('Integrata Ledger: switching over', () => {
+  const synced = (ref: string) => calls.filter((c) => c.path === `/api/v1/vouchers/external/${ref}`);
+  const queued = () => prisma.ledgerOutbox.count({ where: { association_id: s.associationId } });
+  const cash = () => account('1001');
+  const income = () => account('3001');
+  const entry = async (narration: string, amount: number) => {
+    const r = await as(s.treasurer).post(`${API}/accounting/journal`, {
+      entry_date: '2026-07-01', narration, voucher_type: 'CV',
+      lines: [{ account_id: (await cash()).id, debit: amount, credit: 0 }, { account_id: (await income()).id, debit: 0, credit: amount }],
+    });
+    expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+    return prisma.journalEntry.findFirstOrThrow({ where: { association_id: s.associationId, narration } });
+  };
+
+  it('only the platform operator switches over, and only once every year matches', async () => {
+    await as(s.treasurer).post(`${API}/ledger/associations/${s.associationId}/connect`, {}).expect(403);
+    const notYet = await as(operator).post(`${API}/ledger/associations/${s.associationId}/connect`, {});
+    expect(notYet.status).toBe(422);
+    expect(notYet.body.message).toMatch(/every year matches/);
+  });
+
+  it('switching over sends every entry as it stands, and the books are then in Ledger', async () => {
+    await as(operator).post(`${API}/ledger/associations/${s.associationId}/migrate`, {}).expect(202);
+    expect((await prisma.ledgerLink.findUniqueOrThrow({ where: { association_id: s.associationId } })).status).toBe('MIGRATED');
+    // Not connected yet: Gold's own entries queue nothing.
+    await entry('Before switching over', 100);
+    expect(await queued()).toBe(0);
+    calls.length = 0;
+    const r = await as(operator).post(`${API}/ledger/associations/${s.associationId}/connect`, {});
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.data).toMatchObject({ status: 'CONNECTED', books: 'LEDGER', waiting: 0 });
+    const all = await prisma.journalEntry.findMany({ where: { association_id: s.associationId } });
+    for (const e of all) expect(synced(e.id), e.narration).toHaveLength(1);
+    const before = all.find((e) => e.narration === 'Before switching over')!;
+    expect(synced(before.id)[0].body).toMatchObject({ partyKind: 'bp', number: before.reference_code, type: 'CV', status: 'POSTED',
+      lines: [expect.objectContaining({ accountCode: '1001', debit: '100.00' }), expect.objectContaining({ accountCode: '3001', credit: '100.00' })] });
+    expect((await as(s.treasurer).get(`${API}/ledger`).expect(200)).body.data).toMatchObject({ status: 'CONNECTED', books: 'LEDGER' });
+    await as(operator).post(`${API}/ledger/associations/${s.associationId}/migrate`, {}).expect(409);
+  });
+
+  it('every new, changed or deleted entry is queued by the database and sent as it now stands', async () => {
+    const e = await entry('Hall booking after switching over', 1800);
+    expect(await queued()).toBe(1);
+    calls.length = 0;
+    await syncAssociation(s.associationId);
+    expect(synced(e.id).map((c) => c.body.lines[0].debit)).toEqual(['1800.00']);
+    expect(await queued()).toBe(0);
+
+    const edit = await as(s.treasurer).patch(`${API}/accounting/journal/${e.id}`, {
+      entry_date: '2026-07-01', narration: 'Hall booking after switching over', voucher_type: 'CV',
+      lines: [{ account_id: (await cash()).id, debit: 1900, credit: 0 }, { account_id: (await income()).id, debit: 0, credit: 1900 }],
+    });
+    expect(edit.status, JSON.stringify(edit.body)).toBeLessThan(300);
+    await syncAssociation(s.associationId);
+    expect(synced(e.id).map((c) => c.body.lines[0].debit)).toEqual(['1800.00', '1900.00']);
+
+    // Any write path counts, even one that bypasses the journal service.
+    await prisma.journalEntry.delete({ where: { id: e.id } });
+    expect(await queued()).toBe(1);
+    await syncAssociation(s.associationId);
+    expect(calls.find((c) => c.path === `/api/v1/vouchers/external/${e.id}/cancel`)?.body).toEqual({ reason: 'Deleted in SmartAppt Gold' });
+    expect(await queued()).toBe(0);
+  });
+
+  it('sends accounts and partners first when Ledger does not have them yet', async () => {
+    const e = await entry('Needs a new head', 50);
+    let first = true;
+    answer = (c) => (c.method === 'PUT' && first ? ((first = false), { status: 422, body: { error: 'Not in Ledger yet: account 1001', code: 'NOT_IN_LEDGER', details: { accounts: ['1001'], parties: [] } } }) : undefined);
+    calls.length = 0;
+    await syncAssociation(s.associationId);
+    answer = () => undefined;
+    expect(calls.map((c) => c.path)).toEqual([`/api/v1/vouchers/external/${e.id}`, '/api/v1/migration/accounts', '/api/v1/migration/parties', `/api/v1/vouchers/external/${e.id}`]);
+    expect(await queued()).toBe(0);
+  });
+
+  it('keeps an entry waiting, with the reason, while Ledger cannot be reached; Gold carries on', async () => {
+    setLedgerFetch((async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch);
+    const e = await entry('While Ledger is away', 75);
+    await syncAssociation(s.associationId);
+    const st = (await as(s.treasurer).get(`${API}/ledger`).expect(200)).body.data;
+    expect(st).toMatchObject({ waiting: 1, failing: 1, syncError: expect.stringMatching(/could not be reached/) });
+    setLedgerFetch(fakeLedger);
+    calls.length = 0;
+    await syncAssociation(s.associationId);
+    expect(synced(e.id)).toHaveLength(1);
+    expect((await as(s.treasurer).get(`${API}/ledger`).expect(200)).body.data).toMatchObject({ waiting: 0, failing: 0, syncError: null });
+  });
+
+  it('the operator can send everything again; only a connected association can', async () => {
+    calls.length = 0;
+    const r = await as(operator).post(`${API}/ledger/associations/${s.associationId}/resend`, {});
+    expect(r.status).toBe(202);
+    expect(calls.filter((c) => c.method === 'PUT').length).toBe(await prisma.journalEntry.count({ where: { association_id: s.associationId } }));
+    expect(calls[0].path).toBe('/api/v1/migration/accounts');
   });
 });
 
