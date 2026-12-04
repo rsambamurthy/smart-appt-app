@@ -1,4 +1,9 @@
 [
+ {"key":"GET /api/v1/ledger","allowed":["MANAGER","TREASURER","COMMITTEE"]},
+ {"key":"GET /api/v1/ledger/associations/:id","allowed":[]},
+ {"key":"POST /api/v1/ledger/associations/:id/prepare","allowed":[]},
+ {"key":"POST /api/v1/ledger/associations/:id/migrate","allowed":[]},
+ {"key":"POST /api/v1/ledger/associations/:id/compare","allowed":[]},
  {"key":"DELETE /api/v1/accounting/accounts/:id","allowed":["MANAGER","TREASURER"]},
  {"key":"DELETE /api/v1/accounting/bp-masters/:id","allowed":["MANAGER","TREASURER"]},
  {"key":"DELETE /api/v1/accounting/journal/:id/attachment","allowed":["MANAGER","TREASURER"]},

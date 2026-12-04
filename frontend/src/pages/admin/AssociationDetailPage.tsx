@@ -4,6 +4,7 @@ import Layout from '../../components/organisms/Layout';
 import PageSubHeader from '../../components/molecules/PageSubHeader';
 import SearchInput from '../../components/molecules/SearchInput';
 import { useGetAssociationQuery } from '../../store/api/associationsApi';
+import LedgerCard from '../../components/ledger/LedgerCard';
 import { useListUnitsQuery, useListUsersQuery, useCreateUnitMutation, useUpdateUnitMutation, useDeleteUnitMutation } from '../../store/api/usersApi';
 
 interface Association {
@@ -161,6 +162,9 @@ export default function AssociationDetailPage() {
             </div>
           </div>
         )}
+
+        {/* Integrata Ledger: prepare, migrate, compare (platform operator) */}
+        {id && <div style={{ marginBottom: '1.25rem' }}><LedgerCard associationId={id} operator /></div>}
 
         {/* Tabs */}
         <div className="ent-section">

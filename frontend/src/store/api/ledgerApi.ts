@@ -1,0 +1,38 @@
+import { baseApi } from './baseApi';
+
+/** What Gold knows about an association's books in Integrata Ledger (backend: modules/ledger). */
+export interface LedgerYear {
+  financialYear: string; from: string; to: string; matches: boolean;
+  accountDiffs: { code: string; difference: { amount: string } }[];
+  partyDiffs: { ref: string; accountCode: string; difference: { amount: string } }[];
+  partyDiffCount: number;
+}
+export interface LedgerStatus {
+  status: 'NOT_CONNECTED' | 'PREPARED' | 'MIGRATING' | 'MIGRATED' | 'DIFFERS' | 'FAILED' | 'CONNECTED';
+  books: 'GOLD' | 'LEDGER';
+  ledgerConfigured?: boolean;
+  preparedAt?: string; migratedAt?: string | null; comparedAt?: string | null; connectedAt?: string | null;
+  migration?: {
+    error?: string;
+    accounts?: { created: number; updated: number };
+    parties?: { created: number; updated: number; withoutGstin: { ref: string; name: string; gstin: string; reason: string }[]; problems: { ref: string; message: string }[] };
+    vouchers?: { imported: number; skipped: number; problems: { ref: string; number?: string | null; message: string }[] };
+    openingsNotImported?: { code?: string; ref?: string; name: string; opening: { amount: string; side: string; date?: string | null } }[];
+  } | null;
+  comparison?: { matches: boolean; years: LedgerYear[] } | null;
+}
+
+export const ledgerApi = baseApi.injectEndpoints({
+  endpoints: (builder) => ({
+    getLedgerStatus: builder.query<{ data: LedgerStatus }, string | void>({
+      query: (associationId) => (associationId ? `/ledger/associations/${associationId}` : '/ledger'),
+      providesTags: ['Ledger'],
+    }),
+    ledgerAction: builder.mutation<{ data: LedgerStatus }, { associationId: string; action: 'prepare' | 'migrate' | 'compare' }>({
+      query: ({ associationId, action }) => ({ url: `/ledger/associations/${associationId}/${action}`, method: 'POST', body: {} }),
+      invalidatesTags: ['Ledger'],
+    }),
+  }),
+});
+
+export const { useGetLedgerStatusQuery, useLedgerActionMutation } = ledgerApi;

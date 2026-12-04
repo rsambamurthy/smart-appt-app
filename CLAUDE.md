@@ -67,6 +67,15 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
 - New association sign-ups email the platform owner (`PLATFORM_ALERT_EMAILS`, comma-separated) with the kit's
   `newTenantAlert` — `alertPlatformOwner` in `modules/associations/associations.service.ts`, sent by `sendTextEmail`
   (SendGrid; logged instead while `SENDGRID_API_KEY` is not set). Same alert as VendorGate and Quayly.
+- **Integrata Ledger** (the accounting moves there, association by association): `modules/ledger` — `ledger_links` (one
+  per association: Ledger company, sealed keys, status, last migration and comparison). The platform operator prepares
+  (company + keys through the API kit's `ledgerPlatform`), migrates (job `ledger.migrate`: accounts, business partners,
+  every journal entry with its number and status, closed years, finish) and compares every financial year to the
+  paisa (`ledgerClient` from `@integrata/api-kit`) — from the association's page (`components/ledger/LedgerCard.tsx`).
+  Keys are sealed with the server kit's `secretBox` (`SECRETS_KEY`). Env: `LEDGER_URL`, `LEDGER_PLATFORM_TOKEN`,
+  `SECRETS_KEY`. Status PREPARED → MIGRATING → MIGRATED / DIFFERS / FAILED → CONNECTED; until CONNECTED (switch-over,
+  next) Gold's journal is the books and nothing posts to Ledger. Typed-in openings are listed, not sent. A GSTIN
+  Ledger refuses brings the partner in without it, listed. Tests: `tests/ledger.test.ts` (a stand-in Ledger).
 - Uploads of spreadsheets in the browser: one reader, `frontend/src/lib/spreadsheet.ts` (`readSheetRows`,
   `rowsAsObjects`; .xlsx through exceljs, .csv).
 - Journal entries: every posting and edit checks that its accounts and business partners belong to the association

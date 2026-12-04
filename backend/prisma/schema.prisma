@@ -257,6 +257,7 @@ model Association {
   compliance_items    ComplianceItem[]
   chat_channels       ChatChannel[]
   integration_api_keys IntegrationApiKey[]
+  ledger_link          LedgerLink?
   roles                Role[]
 
   @@map("associations")
@@ -2480,4 +2481,32 @@ model UserRoleGrant {
   @@id([user_id, role_id])
   @@index([role_id])
   @@map("user_roles")
+}
+
+/// The association's books in Integrata Ledger: one company there. The platform operator prepares it (company and
+/// keys), migrates Gold's accounting into it and compares every financial year; only then can the association switch
+/// over (status CONNECTED, next PR). Keys are sealed with the server kit's secretBox (SECRETS_KEY).
+model LedgerLink {
+  id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  association_id String      @unique @db.Uuid
+  association    Association @relation(fields: [association_id], references: [id], onDelete: Cascade)
+
+  ledger_url     String      @db.VarChar(255)
+  company_id     String      @db.Uuid
+  /// Sealed `lg_…` keys: one to post with (Gold's product key), one for the migration steps.
+  posting_key    String      @db.Text
+  migration_key  String      @db.Text
+
+  /// PREPARED → MIGRATING → MIGRATED (every year matches) / DIFFERS / FAILED → CONNECTED (switch-over).
+  status         String      @default("PREPARED") @db.VarChar(20)
+  migration      Json?
+  migrated_at    DateTime?   @db.Timestamptz
+  comparison     Json?
+  compared_at    DateTime?   @db.Timestamptz
+  connected_at   DateTime?   @db.Timestamptz
+
+  created_at     DateTime    @default(now()) @db.Timestamptz
+  updated_at     DateTime    @updatedAt @db.Timestamptz
+
+  @@map("ledger_links")
 }

@@ -1,0 +1,241 @@
+/**
+ * An association's books in Integrata Ledger — step 1 of the switch-over: connect, migrate, compare. Gold keeps its
+ * own journal exactly as today until the association switches over (status CONNECTED, next PR).
+ *
+ * - `prepare` (platform operator): creates the association's company in Ledger and two keys — `gold` (posting, tagged
+ *   with the association id) and a migration key — sealed with the server kit's secretBox.
+ * - `migrate` (job `ledger.migrate`): sends Gold's chart of accounts, business partners, every journal entry (posted,
+ *   cancelled, drafts; numbers and dates kept), closed years, then finish; then `compare`.
+ * - `compare`: each financial year's totals per account, and every business partner's balance, against Ledger's, to
+ *   the paisa. All years matching → MIGRATED; otherwise DIFFERS with every difference kept on the link.
+ * Re-running is safe: Ledger brings nothing in twice.
+ *
+ * Opening balances typed on account / business-partner records are not sent as balances (Gold's own trial balance
+ * leaves them out unless journalised); Ledger lists them back and they are shown for the treasurer to confirm.
+ */
+import { Prisma } from '@prisma/client';
+import { ledgerClient, ledgerPlatform, LedgerError } from '@integrata/api-kit';
+import { secretBox } from '@integrata/server-kit';
+import prisma from '../../config/database';
+import logger from '../../utils/logger';
+import { ConflictError, NotFoundError, UnprocessableError } from '../../utils/errors';
+
+const BATCH = 500;
+
+export function ledgerConfig() {
+  const url = process.env.LEDGER_URL?.trim();
+  const platformToken = process.env.LEDGER_PLATFORM_TOKEN?.trim();
+  return { url, platformToken, ready: !!url && !!platformToken && !!process.env.SECRETS_KEY };
+}
+
+const box = () => secretBox(process.env.SECRETS_KEY, (process.env.SECRETS_KEY_PREVIOUS ?? '').split(',').filter(Boolean),
+  process.env.NODE_ENV === 'production' ? {} : { devFallback: 'smartappt-gold-dev-only' });
+
+/** For tests: replaces fetch in every Ledger call. */
+let fetchImpl: typeof fetch | undefined;
+export const setLedgerFetch = (f: typeof fetch | undefined) => { fetchImpl = f; };
+
+async function link(associationId: string) {
+  const l = await prisma.ledgerLink.findUnique({ where: { association_id: associationId } });
+  if (!l) throw new NotFoundError('Ledger connection');
+  return l;
+}
+const clientFor = (l: { ledger_url: string; migration_key: string; posting_key: string }, which: 'migration' | 'posting') =>
+  ledgerClient({ url: l.ledger_url, key: box().open(which === 'migration' ? l.migration_key : l.posting_key), fetch: fetchImpl, timeoutMs: 120_000 });
+
+const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
+const amount = (d: Prisma.Decimal | number | null | undefined) => (d == null ? '0.00' : new Prisma.Decimal(d).toFixed(2));
+
+// ── Prepare ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export async function prepare(associationId: string) {
+  const cfg = ledgerConfig();
+  if (!cfg.ready) throw new UnprocessableError('Integrata Ledger is not set up on this server: LEDGER_URL, LEDGER_PLATFORM_TOKEN and SECRETS_KEY are needed.');
+  const existing = await prisma.ledgerLink.findUnique({ where: { association_id: associationId } });
+  if (existing) throw new ConflictError('This association already has its books in Integrata Ledger.');
+  const a = await prisma.association.findUnique({ where: { id: associationId }, include: { config: true } });
+  if (!a) throw new NotFoundError('Association');
+  const p = ledgerPlatform({ url: cfg.url!, platformToken: cfg.platformToken!, fetch: fetchImpl });
+  const company = await p.createCompany({ name: a.name, template: 'ASSOCIATION', fyStartMonth: a.config?.financial_year_start_month ?? 4 });
+  const posting = await p.issueKey(company.id, { name: `SmartAppt Gold — ${a.name}`, product: 'gold', productTenant: a.id });
+  const migration = await p.issueKey(company.id, { name: `SmartAppt Gold migration — ${a.name}`, product: 'gold', productTenant: a.id, permissions: ['migration.run', 'reports.view'] });
+  const sealed = box();
+  const row = await prisma.ledgerLink.create({
+    data: { association_id: a.id, ledger_url: cfg.url!, company_id: company.id, posting_key: sealed.seal(posting.key), migration_key: sealed.seal(migration.key) },
+  });
+  logger.info('ledger: prepared', { associationId, companyId: company.id });
+  return view(row);
+}
+
+// ── Migrate ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Gold's chart of accounts in Ledger's shape (control accounts carry their business-partner type). */
+async function accountsOf(associationId: string) {
+  const rows = await prisma.account.findMany({ where: { association_id: associationId }, include: { bp_type: true, parent: { select: { code: true } } }, orderBy: [{ sort_order: 'asc' }, { code: 'asc' }] });
+  return rows.map((a) => ({
+    code: a.code, name: a.name, type: a.type, subType: a.sub_type, parentCode: a.parent?.code ?? null, isGroup: a.is_group, isActive: a.is_active,
+    sortOrder: a.sort_order,
+    partyType: a.is_control_account && a.bp_type ? { name: a.bp_type.name, side: a.bp_type.side } : null,
+    opening: a.opening_balance != null ? { amount: amount(a.opening_balance), side: a.opening_balance_type ?? 'DEBIT', date: ymd(a.opening_balance_date) } : null,
+  }));
+}
+
+const KIND = { BANK: 'BANK', VENDOR: 'SUPPLIER', UNIT: 'UNIT' } as const;
+
+async function partiesOf(associationId: string) {
+  const rows = await prisma.businessPartner.findMany({ where: { association_id: associationId }, include: { bp_type: true }, orderBy: { code: 'asc' } });
+  return rows.map((b) => ({
+    ref: b.id, code: b.code, name: b.name, kind: KIND[b.bp_category], partyType: b.bp_type?.name ?? null,
+    gstin: b.gstin || null, pan: b.pan || null, bankAccount: b.account_number || null, ifsc: b.ifsc || null, upiVpa: b.upi_vpa || null, upiPayeeName: b.upi_payee_name || null,
+    isActive: b.is_active,
+    opening: b.opening_balance != null ? { amount: amount(b.opening_balance), side: b.opening_balance_type ?? 'DEBIT', date: ymd(b.opening_balance_date) } : null,
+  }));
+}
+
+interface MigrationReport {
+  startedAt: string; finishedAt?: string;
+  accounts?: { created: number; updated: number };
+  parties?: { created: number; updated: number; withoutGstin: { ref: string; name: string; gstin: string; reason: string }[]; problems: { ref: string; message: string }[] };
+  vouchers?: { imported: number; skipped: number; problems: { ref: string; number?: string | null; message: string }[] };
+  years?: { financialYear: string; status: string }[];
+  openingsNotImported?: unknown[];
+  error?: string;
+}
+
+export async function migrate(associationId: string) {
+  const l = await link(associationId);
+  if (l.status === 'CONNECTED') throw new ConflictError('This association has already switched over to Integrata Ledger.');
+  const report: MigrationReport = { startedAt: new Date().toISOString() };
+  await prisma.ledgerLink.update({ where: { id: l.id }, data: { status: 'MIGRATING', migration: report as never } });
+  const lg = clientFor(l, 'migration');
+  try {
+    // 1. Accounts.
+    const acc = await lg.migration.accounts({ accounts: await accountsOf(associationId) });
+    report.accounts = { created: acc.created, updated: acc.updated };
+
+    // 2. Business partners. A GSTIN Ledger refuses (wrong check digit, wrong state) doesn't stop the partner: it comes in
+    //    without it and is listed, so history isn't held up by a typing mistake on a master record.
+    const parties = await partiesOf(associationId);
+    let pr = await lg.migration.parties({ kind: 'bp', parties });
+    const bad = new Set(pr.problems.filter((x) => /GSTIN|state code/i.test(x.message)).map((x) => x.ref));
+    const withoutGstin = parties.filter((p) => bad.has(p.ref)).map((p) => ({ ref: p.ref, name: p.name, gstin: p.gstin ?? '', reason: pr.problems.find((x) => x.ref === p.ref)!.message }));
+    if (bad.size) {
+      const again = await lg.migration.parties({ kind: 'bp', parties: parties.filter((p) => bad.has(p.ref)).map((p) => ({ ...p, gstin: null })) });
+      pr = { ...pr, created: pr.created + again.created, problems: [...pr.problems.filter((x) => !bad.has(x.ref)), ...again.problems] };
+    }
+    report.parties = { created: pr.created, updated: pr.updated, withoutGstin, problems: pr.problems };
+    report.openingsNotImported = [...acc.openingsNotImported, ...pr.openingsNotImported];
+
+    // 3. Journal entries, oldest first, in batches.
+    const codes = new Map((await prisma.account.findMany({ where: { association_id: associationId }, select: { id: true, code: true } })).map((a) => [a.id, a.code]));
+    const v = { imported: 0, skipped: 0, problems: [] as NonNullable<MigrationReport['vouchers']>['problems'] };
+    for (let skip = 0; ; skip += BATCH) {
+      const entries = await prisma.journalEntry.findMany({
+        where: { association_id: associationId }, include: { lines: true },
+        orderBy: [{ entry_date: 'asc' }, { reference_code: 'asc' }], skip, take: BATCH,
+      });
+      if (!entries.length) break;
+      const r = await lg.migration.vouchers({
+        partyKind: 'bp',
+        vouchers: entries.map((e) => ({
+          ref: e.id, number: e.status === 'DRAFT' ? null : e.reference_code, type: e.voucher_type, date: ymd(e.entry_date), narration: e.narration,
+          status: e.status, cancelReason: e.cancellation_reason, postedAt: e.posted_at?.toISOString() ?? null, cancelledAt: e.cancelled_at?.toISOString() ?? null,
+          source: e.reference_type ? { type: e.reference_type, id: e.reference_id } : null,
+          lines: e.lines.map((x) => ({
+            accountCode: codes.get(x.account_id), partyRef: x.business_partner_id,
+            debit: Number(x.debit) ? amount(x.debit) : undefined, credit: Number(x.credit) ? amount(x.credit) : undefined, narration: x.narration,
+          })),
+        })),
+      });
+      v.imported += r.imported; v.skipped += r.skipped;
+      v.problems.push(...r.problems.map(({ ref, number, message }) => ({ ref, number, message })));
+      if (entries.length < BATCH) break;
+    }
+    report.vouchers = v;
+
+    // 4. Closed years, with Gold's own closing entry.
+    const closes = await prisma.financialYearClose.findMany({ where: { association_id: associationId } });
+    if (closes.length) {
+      const closing = await prisma.journalEntry.findMany({ where: { association_id: associationId, reference_code: { in: closes.map((c) => c.closing_entry_id).filter(Boolean) as string[] } }, select: { id: true, reference_code: true } });
+      const y = await lg.migration.years({ years: closes.map((c) => ({
+        financialYear: c.financial_year, status: c.status === 'REOPENED' ? 'REOPENED' : 'CLOSED', netSurplus: amount(c.net_surplus),
+        closingVoucherRef: closing.find((j) => j.reference_code === c.closing_entry_id)?.id ?? null, closedAt: c.closed_at.toISOString(),
+      })) });
+      report.years = y.years;
+    }
+
+    // 5. Numbering carries on after Gold's last numbers.
+    await lg.migration.finish();
+    report.finishedAt = new Date().toISOString();
+    await prisma.ledgerLink.update({ where: { id: l.id }, data: { migration: report as never, migrated_at: new Date() } });
+    logger.info('ledger: migrated', { associationId, ...report.vouchers, problems: report.vouchers.problems.length });
+    return compare(associationId);
+  } catch (e) {
+    report.error = e instanceof LedgerError ? `${e.message}${e.code ? ` (${e.code})` : ''}` : (e as Error).message;
+    report.finishedAt = new Date().toISOString();
+    await prisma.ledgerLink.update({ where: { id: l.id }, data: { status: 'FAILED', migration: report as never } });
+    logger.error('ledger: migration failed', { associationId, error: report.error });
+    throw e;
+  }
+}
+
+// ── Compare ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Financial years Gold has entries in, with their first and last day. */
+async function yearsOf(associationId: string) {
+  const cfg = await prisma.associationConfig.findUnique({ where: { association_id: associationId }, select: { financial_year_start_month: true } });
+  const start = cfg?.financial_year_start_month ?? 4;
+  const rows = await prisma.journalEntry.findMany({ where: { association_id: associationId }, select: { financial_year: true }, distinct: ['financial_year'], orderBy: { financial_year: 'asc' } });
+  return rows.map(({ financial_year: fy }) => {
+    const y = Number(fy.slice(0, 4));
+    const from = `${y}-${String(start).padStart(2, '0')}-01`;
+    const end = new Date(Date.UTC(y + 1, start - 1, 0));
+    return { fy, from, to: end.toISOString().slice(0, 10) };
+  });
+}
+
+export async function compare(associationId: string) {
+  const l = await link(associationId);
+  const lg = clientFor(l, 'migration');
+  const years = [];
+  for (const y of await yearsOf(associationId)) {
+    const accounts = await prisma.$queryRaw<{ code: string; debit: string; credit: string }[]>`
+      SELECT a.code, COALESCE(SUM(jl.debit), 0)::text AS debit, COALESCE(SUM(jl.credit), 0)::text AS credit
+        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id JOIN accounts a ON a.id = jl.account_id
+       WHERE je.association_id = ${associationId}::uuid AND je.status = 'POSTED'::"JournalStatus"
+         AND je.entry_date >= ${y.from}::date AND je.entry_date <= ${y.to}::date
+       GROUP BY a.code`;
+    const parties = await prisma.$queryRaw<{ ref: string; code: string; balance: string }[]>`
+      SELECT jl.business_partner_id::text AS ref, a.code, COALESCE(SUM(jl.debit - jl.credit), 0)::text AS balance
+        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id JOIN accounts a ON a.id = jl.account_id
+       WHERE je.association_id = ${associationId}::uuid AND je.status = 'POSTED'::"JournalStatus" AND jl.business_partner_id IS NOT NULL
+         AND je.entry_date >= ${y.from}::date AND je.entry_date <= ${y.to}::date
+       GROUP BY jl.business_partner_id, a.code`;
+    const r = await lg.migration.compare({
+      asOf: y.to, from: y.from, partyKind: 'bp',
+      accounts: accounts.map((a) => ({ code: a.code, debit: amount(new Prisma.Decimal(a.debit)), credit: amount(new Prisma.Decimal(a.credit)) })),
+      parties: parties.map((p) => ({ ref: p.ref, accountCode: p.code, balance: amount(new Prisma.Decimal(p.balance)) })),
+    });
+    years.push({ financialYear: y.fy, from: y.from, to: y.to, matches: r.matches, totals: r.totals, accountDiffs: r.accountDiffs, partyDiffs: r.partyDiffs.slice(0, 100), partyDiffCount: r.partyDiffCount });
+  }
+  const matches = years.every((y) => y.matches);
+  const comparison = { matches, years, comparedAt: new Date().toISOString() };
+  const row = await prisma.ledgerLink.update({ where: { id: l.id }, data: { comparison: comparison as never, compared_at: new Date(), status: l.status === 'CONNECTED' ? 'CONNECTED' : matches ? 'MIGRATED' : 'DIFFERS' } });
+  return view(row);
+}
+
+// ── Status ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** What the screens show; never the keys. */
+export function view(l: { status: string; ledger_url: string; company_id: string; migration: unknown; migrated_at: Date | null; comparison: unknown; compared_at: Date | null; connected_at: Date | null; created_at: Date }) {
+  return {
+    status: l.status, ledgerUrl: l.ledger_url, companyId: l.company_id, preparedAt: l.created_at,
+    migration: l.migration, migratedAt: l.migrated_at, comparison: l.comparison, comparedAt: l.compared_at, connectedAt: l.connected_at,
+    books: l.status === 'CONNECTED' ? 'LEDGER' : 'GOLD',
+  };
+}
+
+export async function status(associationId: string) {
+  const l = await prisma.ledgerLink.findUnique({ where: { association_id: associationId } });
+  return l ? view(l) : { status: 'NOT_CONNECTED', books: 'GOLD', ledgerConfigured: ledgerConfig().ready };
+}
