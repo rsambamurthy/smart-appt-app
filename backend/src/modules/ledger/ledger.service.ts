@@ -363,6 +363,29 @@ export async function compareConnected() {
   }
 }
 
+// ── Reports from Ledger ──────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Each account's posted debits and credits for a period, from Integrata Ledger, by account code — for an association
+ * that has switched over (`journalService.accountTotals` draws the trial balance, P&L, income and expenditure and
+ * balance sheet from them on Gold's own chart). `connected: false` → Gold's journal is the books. If Ledger can't be
+ * reached the caller falls back to Gold's copy and shows `notice`; entries still on their way are mentioned too.
+ */
+export async function ledgerTotals(associationId: string, from: string | null, to: string):
+  Promise<{ connected: false } | { connected: true; totals: Map<string, { debit: number; credit: number }> | null; notice: string | null }> {
+  const l = await prisma.ledgerLink.findUnique({ where: { association_id: associationId } });
+  if (!l || l.status !== 'CONNECTED') return { connected: false };
+  const waiting = await prisma.ledgerOutbox.count({ where: { association_id: associationId } });
+  try {
+    const r = await clientFor(l, 'posting').reports.accountTotals({ from: from ?? undefined, to });
+    const totals = new Map(r.rows.map((x) => [x.code, { debit: Number(x.debit.amount), credit: Number(x.credit.amount) }]));
+    return { connected: true, totals, notice: waiting ? `${waiting} ${waiting === 1 ? 'entry is' : 'entries are'} still on the way to Integrata Ledger; these figures include ${waiting === 1 ? 'it' : 'them'} within a minute.` : null };
+  } catch (e) {
+    logger.warn('ledger: report figures not read, Gold\'s copy shown', { associationId, error: errorText(e) });
+    return { connected: true, totals: null, notice: 'Integrata Ledger could not be reached, so these figures come from Gold\'s copy of the books (the two are compared every night).' };
+  }
+}
+
 // ── Status ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** What the screens show; never the keys. */

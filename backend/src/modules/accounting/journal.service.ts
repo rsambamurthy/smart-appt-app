@@ -7,6 +7,7 @@ import { auditService } from '../../services/audit.service';
 import { notificationService } from '../../services/notification.service';
 import { fyClosureService, getFinancialYear } from './fy-closure.service';
 import { accountingService } from './accounting.service';
+import { ledgerTotals } from '../ledger/ledger.service';
 
 // Account types whose normal balance is DEBIT (DR increases balance)
 const DEBIT_NORMAL = new Set<string>(['ASSET', 'EXPENSE']);
@@ -856,9 +857,15 @@ class JournalService {
   }
 
   // ── SHARED: per-account totals over a period ─────────────────────────────────
-  // One definition of "what a period balance is", used by the Income &
-  // Expenditure account, the Balance Sheet and their comparatives, so those
-  // reports cannot drift apart. POSTED only; float8 to keep paise.
+  // One definition of "what a period balance is", used by the trial balance, the
+  // P&L, the Income & Expenditure account, the Balance Sheet and their
+  // comparatives, so those reports cannot drift apart. POSTED only, within the
+  // dates: lines are totalled with their entries before they meet the chart, so
+  // a cancelled, draft or later entry never counts. float8 to keep paise.
+  //
+  // An association that has switched over to Integrata Ledger gets the totals
+  // from Ledger (its books), on Gold's own chart; if Ledger cannot be reached the
+  // report falls back to Gold's copy of the journal and says so.
   private async accountTotals(
     associationId: string,
     opts: { to: Date; from?: Date; types?: AccountType[] },
@@ -873,25 +880,39 @@ class JournalService {
       AccountType.INCOME, AccountType.EXPENSE,
     ];
 
-    return prisma.$queryRaw<Row[]>`
+    const rows = await prisma.$queryRaw<Row[]>`
       SELECT
         a.id, a.code, a.name, a.type, a.sub_type,
-        COALESCE(SUM(jl.debit),  0)::float8 AS total_debit,
-        COALESCE(SUM(jl.credit), 0)::float8 AS total_credit
+        COALESCE(t.total_debit,  0)::float8 AS total_debit,
+        COALESCE(t.total_credit, 0)::float8 AS total_credit
       FROM accounts a
-      LEFT JOIN journal_lines jl ON jl.account_id = a.id
-      LEFT JOIN journal_entries je ON je.id = jl.journal_entry_id
-        AND je.association_id = ${associationId}::uuid
-        AND je.status = 'POSTED'::"JournalStatus"
-        AND je.entry_date <= ${opts.to}
-        ${opts.from ? Prisma.sql`AND je.entry_date >= ${opts.from}` : Prisma.empty}
+      LEFT JOIN (
+        SELECT jl.account_id, SUM(jl.debit) AS total_debit, SUM(jl.credit) AS total_credit
+          FROM journal_lines jl
+          JOIN journal_entries je ON je.id = jl.journal_entry_id
+         WHERE je.association_id = ${associationId}::uuid
+           AND je.status = 'POSTED'::"JournalStatus"
+           AND je.entry_date <= ${opts.to}
+           ${opts.from ? Prisma.sql`AND je.entry_date >= ${opts.from}` : Prisma.empty}
+         GROUP BY jl.account_id
+      ) t ON t.account_id = a.id
       WHERE a.association_id = ${associationId}::uuid
         AND a.type = ANY(${types}::"AccountType"[])
         AND a.is_active = true
         AND a.is_group  = false
-      GROUP BY a.id, a.code, a.name, a.type, a.sub_type, a.sort_order
       ORDER BY a.type, a.sort_order ASC, a.code ASC
     `;
+
+    const day = (d: Date) => d.toISOString().slice(0, 10);
+    const fromLedger = await ledgerTotals(associationId, opts.from ? day(opts.from) : null, day(opts.to));
+    if (!fromLedger.connected) return { rows, books: 'GOLD' as const, booksNotice: null };
+    if (!fromLedger.totals) return { rows, books: 'GOLD' as const, booksNotice: fromLedger.notice };
+    const t = fromLedger.totals;
+    return {
+      rows: rows.map((r) => ({ ...r, total_debit: t.get(r.code)?.debit ?? 0, total_credit: t.get(r.code)?.credit ?? 0 })),
+      books: 'LEDGER' as const,
+      booksNotice: fromLedger.notice,
+    };
   }
 
   // ── INCOME & EXPENDITURE ACCOUNT ─────────────────────────────────────────────
@@ -913,7 +934,7 @@ class JournalService {
     const round2 = (n: number) => Math.round(n * 100) / 100;
 
     const build = async (from: Date, to: Date) => {
-      const rows = await this.accountTotals(associationId, {
+      const { rows, books, booksNotice } = await this.accountTotals(associationId, {
         from, to, types: [AccountType.INCOME, AccountType.EXPENSE],
       });
 
@@ -954,6 +975,8 @@ class JournalService {
         totalExpenditure,
         // Positive is a surplus, negative a deficit.
         surplus: round2(totalIncome - totalExpenditure),
+        books,
+        booksNotice,
       };
     };
 
@@ -979,31 +1002,9 @@ class JournalService {
     // bigint discards paise and makes reports disagree with the ledger.
     // NOTE: only POSTED entries count. DRAFT entries are not yet accounts, and
     // CANCELLED entries have been reversed out.
-    type Row = { id: string; code: string; name: string; sub_type: string | null; total_debit: number; total_credit: number };
-    const rows = await prisma.$queryRaw<Row[]>`
-      SELECT
-        a.id, a.code, a.name, a.sub_type,
-        COALESCE(SUM(jl.debit),  0)::float8 AS total_debit,
-        COALESCE(SUM(jl.credit), 0)::float8 AS total_credit
-      FROM accounts a
-      LEFT JOIN journal_lines jl ON jl.account_id = a.id
-      LEFT JOIN journal_entries je ON je.id = jl.journal_entry_id
-        AND je.association_id = ${associationId}::uuid
-        AND je.status = 'POSTED'::"JournalStatus"
-        AND je.entry_date BETWEEN ${new Date(query.from)} AND ${new Date(query.to)}
-      WHERE a.association_id = ${associationId}::uuid
-        AND a.type IN ('INCOME','EXPENSE')
-        AND a.is_active = true
-      GROUP BY a.id, a.code, a.name, a.sub_type, a.type, a.sort_order
-      ORDER BY a.type DESC, a.sort_order ASC, a.code ASC
-    `;
-
-    // Separate into typed structures
-    const accountRows = await prisma.account.findMany({
-      where: { association_id: associationId, type: { in: [AccountType.INCOME, AccountType.EXPENSE] }, is_active: true },
-      select: { id: true, type: true },
+    const { rows, books, booksNotice } = await this.accountTotals(associationId, {
+      from: new Date(query.from), to: new Date(query.to), types: [AccountType.INCOME, AccountType.EXPENSE],
     });
-    const typeMap = Object.fromEntries(accountRows.map(a => [a.id, a.type]));
 
     const income:  { id: string; code: string; name: string; sub_type: string | null; amount: number }[] = [];
     const expense: { id: string; code: string; name: string; sub_type: string | null; amount: number }[] = [];
@@ -1011,7 +1012,7 @@ class JournalService {
     for (const r of rows) {
       const dr = Number(r.total_debit);
       const cr = Number(r.total_credit);
-      const type = typeMap[r.id];
+      const type = r.type;
       if (type === AccountType.INCOME) {
         income.push({ id: r.id, code: r.code, name: r.name, sub_type: r.sub_type, amount: cr - dr });
       } else if (type === AccountType.EXPENSE) {
@@ -1031,6 +1032,8 @@ class JournalService {
         totalIncome,
         totalExpense,
         netSurplus,
+        books,
+        booksNotice,
       },
     };
   }
@@ -1383,32 +1386,8 @@ class JournalService {
   ) {
     const asOfDate = new Date(query.asOf);
 
-    // Fetch all balance-sheet relevant accounts plus INCOME/EXPENSE for net-surplus
-    type Row = {
-      id: string; code: string; name: string;
-      sub_type: string | null; type: string;
-      total_debit: number; total_credit: number;
-    };
-
-    // float8 preserves paise (bigint rounded them away); POSTED only, so that
-    // cancelling an entry actually removes it from the balance sheet.
-    const rows = await prisma.$queryRaw<Row[]>`
-      SELECT
-        a.id, a.code, a.name, a.sub_type, a.type,
-        COALESCE(SUM(jl.debit),  0)::float8 AS total_debit,
-        COALESCE(SUM(jl.credit), 0)::float8 AS total_credit
-      FROM accounts a
-      LEFT JOIN journal_lines jl ON jl.account_id = a.id
-      LEFT JOIN journal_entries je ON je.id = jl.journal_entry_id
-        AND je.association_id = ${associationId}::uuid
-        AND je.status = 'POSTED'::"JournalStatus"
-        AND je.entry_date <= ${asOfDate}
-      WHERE a.association_id = ${associationId}::uuid
-        AND a.type IN ('ASSET','LIABILITY','EQUITY','INCOME','EXPENSE')
-        AND a.is_active = true
-      GROUP BY a.id, a.code, a.name, a.sub_type, a.type, a.sort_order
-      ORDER BY a.type, a.sort_order ASC, a.code ASC
-    `;
+    // POSTED only, up to the date: cancelling an entry removes it from the balance sheet.
+    const { rows, books, booksNotice } = await this.accountTotals(associationId, { to: asOfDate });
 
     type BsRow = { id: string; code: string; name: string; sub_type: string | null; amount: number };
     const assets:      BsRow[] = [];
@@ -1447,7 +1426,7 @@ class JournalService {
     if (query.compare) {
       const prevDate = new Date(asOfDate);
       prevDate.setFullYear(prevDate.getFullYear() - 1);
-      const prevRows = await this.accountTotals(associationId, { to: prevDate });
+      const { rows: prevRows } = await this.accountTotals(associationId, { to: prevDate });
 
       const byAccount: Record<string, number> = {};
       let pAssets = 0, pLiab = 0, pEquity = 0, pIncome = 0, pExpense = 0;
@@ -1544,6 +1523,8 @@ class JournalService {
         totalLiabilitiesAndEquity,
         previous,
         schedules,
+        books,
+        booksNotice,
       },
     };
   }
@@ -1561,29 +1542,7 @@ class JournalService {
     const asOfDate = new Date(query.asOf);
     const fromDate = query.from ? new Date(query.from) : null;
 
-    type Row = {
-      id: string; code: string; name: string; type: string; sub_type: string | null;
-      total_debit: number; total_credit: number;
-    };
-
-    const rows = await prisma.$queryRaw<Row[]>`
-      SELECT
-        a.id, a.code, a.name, a.type, a.sub_type,
-        COALESCE(SUM(jl.debit),  0)::float8 AS total_debit,
-        COALESCE(SUM(jl.credit), 0)::float8 AS total_credit
-      FROM accounts a
-      LEFT JOIN journal_lines jl ON jl.account_id = a.id
-      LEFT JOIN journal_entries je ON je.id = jl.journal_entry_id
-        AND je.association_id = ${associationId}::uuid
-        AND je.status = 'POSTED'::"JournalStatus"
-        AND je.entry_date <= ${asOfDate}
-        ${fromDate ? Prisma.sql`AND je.entry_date >= ${fromDate}` : Prisma.empty}
-      WHERE a.association_id = ${associationId}::uuid
-        AND a.is_active = true
-        AND a.is_group  = false
-      GROUP BY a.id, a.code, a.name, a.type, a.sub_type, a.sort_order
-      ORDER BY a.type, a.sort_order ASC, a.code ASC
-    `;
+    const { rows, books, booksNotice } = await this.accountTotals(associationId, { to: asOfDate, from: fromDate ?? undefined });
 
     const accounts = rows
       .map(r => {
@@ -1649,6 +1608,8 @@ class JournalService {
                  && Math.abs(totalDebitBal - totalCreditBal) < 0.005,
         difference: round2(totalDebit - totalCredit),
         warnings,
+        books,
+        booksNotice,
       },
     };
   }

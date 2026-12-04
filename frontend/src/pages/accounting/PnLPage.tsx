@@ -1,4 +1,5 @@
 import { useState, useRef, CSSProperties } from 'react';
+import FiguresFrom from '../../components/ledger/FiguresFrom';
 import Layout from '../../components/organisms/Layout';
 import PageSubHeader from '../../components/molecules/PageSubHeader';
 import { useGetPnLQuery, PnLRow } from '../../store/api/accountingApi';
@@ -104,6 +105,8 @@ export default function PnLPage() {
       <PageSubHeader crumbs={[{ label: 'Accounting' }, { label: 'Profit & Loss' }]} />
 
       <div style={{ padding: '1.25rem 1.5rem 3rem', maxWidth: 760 }}>
+
+        <FiguresFrom books={pnl?.books} booksNotice={pnl?.booksNotice} />
 
         {/* Filter bar */}
         <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '14px 18px', marginBottom: 20 }}>

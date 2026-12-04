@@ -27,6 +27,7 @@ const fakeLedger = (async (url: string, init: RequestInit) => {
   if (c.path === '/api/v1/migration/finish') return json(200, { series: [] });
   if (c.method === 'PUT' && c.path.startsWith('/api/v1/vouchers/external/')) return json(200, { result: 'CREATED', voucher: { id: crypto.randomUUID(), number: c.body.number, status: c.body.status } });
   if (c.method === 'POST' && /^\/api\/v1\/vouchers\/external\/[^/]+\/cancel$/.test(c.path)) return json(200, { result: 'CANCELLED', voucher: null });
+  if (c.path === '/api/v1/reports/account-totals') return json(200, { from: null, to: '2027-03-31', rows: [{ code: '1001', debit: { amount: '12345.67' }, credit: { amount: '0.00' } }, { code: '3001', debit: { amount: '0.00' }, credit: { amount: '12345.67' } }] });
   if (c.path === '/api/v1/migration/compare') return json(200, { matches: true, asOf: c.body.asOf, from: c.body.from, totals: {}, accountDiffs: [], partyDiffs: [], partyDiffCount: 0 });
   return json(404, { error: 'Not found', code: 'NOT_FOUND' });
 }) as unknown as typeof fetch;
@@ -233,6 +234,28 @@ describe('Integrata Ledger: switching over', () => {
     expect(st.connectedAt).toBeTruthy();
     expect(JSON.stringify(st)).not.toMatch(/lg_|posting_key|migration_key/);
     await as(s.treasurer).post(`${API}/ledger/associations/${s.associationId}/resend`, {}).expect(403);
+  });
+
+  it("a connected association's statements are drawn from Ledger's figures, on Gold's chart", async () => {
+    calls.length = 0;
+    const tb = (await as(s.treasurer).get(`${API}/accounting/journal/trial-balance?asOf=2027-03-31`).expect(200)).body.data;
+    expect(tb).toMatchObject({ books: 'LEDGER', booksNotice: null, isBalanced: true });
+    expect(tb.accounts.find((a: any) => a.code === '1001')).toMatchObject({ name: (await cash()).name, totalDebit: 12345.67 });
+    expect(calls.find((c) => c.path === '/api/v1/reports/account-totals')).toBeTruthy();
+    const ie = (await as(s.treasurer).get(`${API}/accounting/journal/income-expenditure?from=2026-04-01&to=2027-03-31`).expect(200)).body.data;
+    expect(ie).toMatchObject({ books: 'LEDGER', totalIncome: 12345.67 });
+    const bs = (await as(s.treasurer).get(`${API}/accounting/journal/balance-sheet?asOf=2027-03-31`).expect(200)).body.data;
+    expect(bs).toMatchObject({ books: 'LEDGER', netSurplus: 12345.67 });
+    const pnl = (await as(s.treasurer).get(`${API}/accounting/journal/pnl?from=2026-04-01&to=2027-03-31`).expect(200)).body.data;
+    expect(pnl).toMatchObject({ books: 'LEDGER', totalIncome: 12345.67 });
+  });
+
+  it("falls back to Gold's copy, and says so, when Ledger cannot be reached", async () => {
+    setLedgerFetch((async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch);
+    const tb = (await as(s.treasurer).get(`${API}/accounting/journal/trial-balance?asOf=2027-03-31`).expect(200)).body.data;
+    setLedgerFetch(fakeLedger);
+    expect(tb).toMatchObject({ books: 'GOLD', booksNotice: expect.stringMatching(/could not be reached/) });
+    expect(tb.accounts.find((a: any) => a.code === '1001').totalDebit).not.toBe(12345.67);
   });
 
   it('the operator can send everything again; only a connected association can', async () => {

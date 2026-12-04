@@ -36,6 +36,37 @@ describe('accounting', () => {
     expect(nums.length).toBeGreaterThan(10);
   });
 
+  it('statements count posted entries in the period only: never cancelled, draft or later ones', async () => {
+    const o = await society();
+    const acc = (code: string) => prisma.account.findFirstOrThrow({ where: { association_id: o.associationId, code } });
+    const cash = await acc('1001'), income = await acc('3001');
+    const post = async (narration: string, date: string, amount: number) => {
+      const r = await as(o.treasurer).post(`${API}/accounting/journal`, {
+        entry_date: date, narration, voucher_type: 'CV',
+        lines: [{ account_id: cash.id, debit: amount, credit: 0 }, { account_id: income.id, debit: 0, credit: amount }],
+      });
+      expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      return prisma.journalEntry.findFirstOrThrow({ where: { association_id: o.associationId, narration } });
+    };
+    await post('Counted', '2026-06-01', 100);
+    const cancelled = await post('Cancelled', '2026-06-02', 500);
+    await prisma.journalEntry.update({ where: { id: cancelled.id }, data: { status: 'CANCELLED', cancelled_at: new Date(), cancellation_reason: 'test' } });
+    const draft = await post('Draft', '2026-06-03', 30);
+    await prisma.journalEntry.update({ where: { id: draft.id }, data: { status: 'DRAFT' } });
+    await post('Next year', '2027-05-01', 7);
+
+    const tb = (await as(o.treasurer).get(`${API}/accounting/journal/trial-balance?asOf=2027-03-31`).expect(200)).body.data;
+    expect(tb.accounts.find((a: any) => a.code === '1001')).toMatchObject({ totalDebit: 100, totalCredit: 0 });
+    expect(tb).toMatchObject({ isBalanced: true, books: 'GOLD', booksNotice: null });
+    const pnl = (await as(o.treasurer).get(`${API}/accounting/journal/pnl?from=2026-04-01&to=2027-03-31`).expect(200)).body.data;
+    expect(pnl.totalIncome).toBe(100);
+    const ie = (await as(o.treasurer).get(`${API}/accounting/journal/income-expenditure?from=2026-04-01&to=2027-03-31`).expect(200)).body.data;
+    expect(ie.totalIncome).toBe(100);
+    const bs = (await as(o.treasurer).get(`${API}/accounting/journal/balance-sheet?asOf=2027-03-31`).expect(200)).body.data;
+    expect(bs.assets.find((a: any) => a.code === '1001').amount).toBe(100);
+    expect(bs.netSurplus).toBe(100);
+  });
+
   it("cannot post to another association's account", async () => {
     const other = await society();
     const theirCash = await prisma.account.findFirstOrThrow({ where: { association_id: other.associationId, code: '1001' } });

@@ -83,7 +83,13 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
     a deleted one is cancelled); Ledger replaces a changed posted voucher (`-R2`). `NOT_IN_LEDGER` → accounts and
     partners are sent and the entry tried again; failures stay queued with their reason (card: waiting / not accepted
     yet). Years follow the entries. Job `ledger.compare` (02:40) compares every connected association nightly.
-    "Send everything again" (`resend`) re-queues all entries and the masters. Reports from Ledger come next.
+    "Send everything again" (`resend`) re-queues all entries and the masters.
+  - **Statements from Ledger:** the trial balance, P&L, income and expenditure and balance sheet are all drawn from one
+    `accountTotals` (journal.service.ts; posted entries within the dates only). For a connected association the
+    totals come from Ledger (`ledgerTotals` → `GET /reports/account-totals`) on Gold's chart; if Ledger can't be
+    reached Gold's copy is shown with a notice. Responses carry `books` / `booksNotice`; screens show them with
+    `FiguresFrom`. Ledgers, day book, cash book, receipts and payments and the balance-sheet schedules still read
+    Gold's copy.
   - What staff see (anyone with `accounting.view`): `BooksBanner` above every `/accounting` screen ("Books: Integrata
     Ledger", entries on the way; wording in `frontend/src/lib/books.ts`) and Administration → Integrata Ledger
     (`/admin/ledger`, menu item `system_ledger`, the same `LedgerCard` read-only). Nothing shows without a Ledger link. Typed-in openings are listed, not sent. Control accounts go to Ledger as CONTROL (1004 dues, 2004 vendors'
