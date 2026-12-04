@@ -1,5 +1,5 @@
 [
- {"key":"GET /api/v1/ledger","allowed":["MANAGER","TREASURER","COMMITTEE"]},
+ {"key":"GET /api/v1/ledger/","allowed":["MANAGER","TREASURER","COMMITTEE"]},
  {"key":"GET /api/v1/ledger/associations/:id","allowed":[]},
  {"key":"POST /api/v1/ledger/associations/:id/prepare","allowed":[]},
  {"key":"POST /api/v1/ledger/associations/:id/migrate","allowed":[]},

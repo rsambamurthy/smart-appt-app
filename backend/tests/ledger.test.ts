@@ -73,7 +73,7 @@ describe('Integrata Ledger: connect, migrate, compare', () => {
   it("sends Gold's accounts, partners and entries with their numbers, then compares every year", async () => {
     const cash = await account('1001'), income = await account('3001');
     const je = await as(s.treasurer).post(`${API}/accounting/journal`, {
-      entry_date: '2026-06-10', narration: 'Hall booking', voucher_type: 'RV',
+      entry_date: '2026-06-10', narration: 'Hall booking', voucher_type: 'JV',
       lines: [{ account_id: cash.id, debit: 2500, credit: 0 }, { account_id: income.id, debit: 0, credit: 2500 }],
     });
     expect(je.status, JSON.stringify(je.body)).toBeLessThan(300);
@@ -93,7 +93,7 @@ describe('Integrata Ledger: connect, migrate, compare', () => {
     const vouchers = sent('/api/v1/migration/vouchers').flatMap((b) => b.vouchers);
     const entry = await prisma.journalEntry.findFirstOrThrow({ where: { association_id: s.associationId, narration: 'Hall booking' } });
     expect(vouchers.find((v: any) => v.ref === entry.id)).toMatchObject({
-      number: entry.reference_code, type: 'RV', date: '2026-06-10', status: entry.status,
+      number: entry.reference_code, type: 'JV', date: '2026-06-10', status: entry.status,
       lines: [expect.objectContaining({ accountCode: '1001', debit: '2500.00' }), expect.objectContaining({ accountCode: '3001', credit: '2500.00' })],
     });
     expect(sent('/api/v1/migration/parties')).toHaveLength(2);
