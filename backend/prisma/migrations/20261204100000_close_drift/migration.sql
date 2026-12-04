@@ -5,6 +5,10 @@
 -- on the live database the foreign keys are re-created with the rules they already have, and renames / indexes use
 -- IF EXISTS / IF NOT EXISTS.
 
+-- One transaction: if any statement fails, Postgres undoes them all, so no foreign key is ever left dropped and the
+-- start-up stops with the previous release still serving. No statement reads or changes a row.
+BEGIN;
+
 -- Foreign keys: the live rules (deleting an association removes its provisions, API keys, menu settings and WhatsApp
 -- log; audit rows, ticket logs and tickets keep their user / unit; expense provisions keep their links to the journal
 -- entries and expense that settled them).
@@ -63,3 +67,5 @@ ALTER INDEX IF EXISTS "whatsapp_messages_reference_idx" RENAME TO "whatsapp_mess
 -- never clash) and is what schema.prisma's @unique means.
 DROP INDEX IF EXISTS "whatsapp_messages_wa_message_id_key";
 CREATE UNIQUE INDEX "whatsapp_messages_wa_message_id_key" ON "whatsapp_messages"("wa_message_id");
+
+COMMIT;
