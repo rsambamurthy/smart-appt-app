@@ -54,7 +54,9 @@ jobs:
           DATABASE_URL: postgresql://vendor:vendor@localhost:5433/before_baseline
         run: |
           psql postgresql://vendor:vendor@localhost:5433/postgres -c "create database before_baseline"
-          npx prisma db push --skip-generate
+          # The schema as the live database had it then: the baseline's tables, no migration history. (db push would
+          # build today's schema, including tables later migrations still have to create.)
+          npx prisma db execute --file prisma/migrations/20261204000000_baseline/migration.sql
           node scripts/migrate-start.js
           psql "$DATABASE_URL" -c "insert into _prisma_migrations (id, checksum, migration_name, finished_at, started_at, applied_steps_count) values (gen_random_uuid()::text, 'x', '20260723000004_journal_entries', now(), now(), 1)"
           node scripts/migrate-start.js
