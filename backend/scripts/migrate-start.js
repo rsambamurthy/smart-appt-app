@@ -6,8 +6,8 @@
  *    baseline as applied, once, without running it.
  * 2. `prisma migrate deploy` runs whatever is new. If it fails, this exits non-zero and the deploy stops: the old
  *    release keeps serving, and the error is in the log.
- * 3. Drift between the database and schema.prisma is logged (not fatal), so a difference left by the old history is
- *    visible instead of silent.
+ * 3. Drift between the database and schema.prisma is logged as the SQL that would close it (never run here), so a
+ *    difference left by the old history can become a reviewed migration.
  */
 const { execFileSync, spawnSync } = require('node:child_process');
 const { PrismaClient } = require('@prisma/client');
@@ -42,9 +42,17 @@ async function main() {
   }
 
   if (process.env.SKIP_DRIFT_CHECK !== '1') {
-    const drift = prisma('migrate', 'diff', '--from-url', process.env.DATABASE_URL, '--to-schema-datamodel', 'prisma/schema.prisma', '--exit-code');
-    if (drift.status === 2) console.warn('!!! The database differs from schema.prisma (see above). Not fatal; add a migration to close the gap.');
-    else if (drift.status === 0) console.log('=== Database matches schema.prisma ===');
+    // The exact SQL that would bring the database to schema.prisma, between markers, so it can be read from the log
+    // and turned into a reviewed migration. Never run here.
+    const drift = spawnSync(process.execPath, [prismaBin, 'migrate', 'diff', '--from-url', process.env.DATABASE_URL,
+      '--to-schema-datamodel', 'prisma/schema.prisma', '--script', '--exit-code'], { encoding: 'utf8' });
+    if (drift.status === 2) {
+      console.warn('!!! The database differs from schema.prisma. SQL that would close the gap (NOT run):');
+      console.warn('----- BEGIN DRIFT SQL -----');
+      for (const line of drift.stdout.split('\n')) if (line.trim()) console.warn(line);
+      console.warn('----- END DRIFT SQL -----');
+    } else if (drift.status === 0) console.log('=== Database matches schema.prisma ===');
+    else console.warn(`!!! Drift check could not run (exit ${drift.status}): ${(drift.stderr || '').slice(0, 500)}`);
   }
 }
 
