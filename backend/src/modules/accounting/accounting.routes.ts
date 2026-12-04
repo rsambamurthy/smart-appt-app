@@ -12,10 +12,15 @@ import { authenticate }  from '../../middleware/auth';
 import { requireModule, requireModuleFull } from '../../middleware/entitlement';
 import { UserRole, ModuleKey } from '@prisma/client';
 import { can } from '../../middleware/permissions';
+import type { Permission } from '../../lib/permissions';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 const router = Router();
+
+// The account heads and business partners are read by every accounting screen (the Ledger's account list, sub-ledger
+// filters…), so reading them needs only accounting.view; changing them needs accounting.post.
+const READ_MASTERS: Permission[] = ['accounting.view', 'accounting.post'];
 
 const viewRoles    = [UserRole.MANAGER, UserRole.TREASURER, UserRole.COMMITTEE, UserRole.SUPER_USER];
 
@@ -28,7 +33,7 @@ router.use(authenticate);
 router.use(requireModule(ModuleKey.ACCOUNTING));
 
 // ── Chart of Accounts ─────────────────────────────────────────────────────────
-router.get   ('/accounts',             can('accounting.post'), accountingController.listAccounts);
+router.get   ('/accounts',             can(READ_MASTERS, { anyOf: true }), accountingController.listAccounts);
 router.post  ('/accounts/seed',        can('accounting.post'), accountingController.seedDefaults);
 router.post  ('/accounts',             can('accounting.post'), ...accountingController.createAccount);
 router.patch ('/accounts/:id',         can('accounting.post'), ...accountingController.updateAccount);
@@ -36,25 +41,25 @@ router.patch ('/accounts/:id/toggle',  can('accounting.post'), accountingControl
 router.delete('/accounts/:id',         can('accounting.post'), accountingController.deleteAccount);
 
 // ── BP Types ──────────────────────────────────────────────────────────────────
-router.get   ('/bp-types',          can('accounting.post'), accountingController.listBPTypes);
+router.get   ('/bp-types',          can(READ_MASTERS, { anyOf: true }), accountingController.listBPTypes);
 router.post  ('/bp-types',          can('accounting.post'), accountingController.createBPType);
 router.patch ('/bp-types/:id/toggle', can('accounting.post'), accountingController.toggleBPType);
 
 // ── Vendor Service Types ───────────────────────────────────────────────────────
-router.get   ('/service-types',             can('accounting.post'), serviceTypeController.list);
+router.get   ('/service-types',             can(READ_MASTERS, { anyOf: true }), serviceTypeController.list);
 router.post  ('/service-types',             can('accounting.post'), serviceTypeController.create);
 router.patch ('/service-types/:id',         can('accounting.post'), serviceTypeController.update);
 router.patch ('/service-types/:id/toggle',  can('accounting.post'), serviceTypeController.toggle);
 router.delete('/service-types/:id',         can('accounting.post'), serviceTypeController.delete);
 
 // ── BP Master ─────────────────────────────────────────────────────────────────
-router.get   ('/bp-masters',             can('accounting.post'), bpMasterController.list);
+router.get   ('/bp-masters',             can(READ_MASTERS, { anyOf: true }), bpMasterController.list);
 router.post  ('/bp-masters',             can('accounting.post'), bpMasterController.create);
 router.patch ('/bp-masters/:id',         can('accounting.post'), bpMasterController.update);
 router.patch ('/bp-masters/:id/toggle',  can('accounting.post'), bpMasterController.toggle);
 router.delete('/bp-masters/:id',         can('accounting.post'), bpMasterController.delete);
-router.get   ('/bp-masters/units',                can('accounting.post'), bpMasterController.listUnits);
-router.get   ('/bp-masters/units/with-balances',  can('accounting.post'), unitOBController.listWithBalances);
+router.get   ('/bp-masters/units',                can(READ_MASTERS, { anyOf: true }), bpMasterController.listUnits);
+router.get   ('/bp-masters/units/with-balances',  can(READ_MASTERS, { anyOf: true }), unitOBController.listWithBalances);
 router.get   ('/bp-masters/units/template',        requireModuleFull(ModuleKey.ACCOUNTING), can('accounting.post'), unitOBController.downloadTemplate);
 router.post  ('/bp-masters/units/upload/preview',  can('accounting.post'), upload.single('file'), unitOBController.previewUpload);
 router.post  ('/bp-masters/units/upload/apply',    can('accounting.post'), unitOBController.applyUpload);
