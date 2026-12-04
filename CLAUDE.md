@@ -74,7 +74,8 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
   paisa (`ledgerClient` from `@integrata/api-kit`) — from the association's page (`components/ledger/LedgerCard.tsx`).
   Keys are sealed with the server kit's `secretBox` (`SECRETS_KEY`). Env: `LEDGER_URL`, `LEDGER_PLATFORM_TOKEN`,
   `SECRETS_KEY`. Status PREPARED → MIGRATING → MIGRATED / DIFFERS / FAILED → CONNECTED; until CONNECTED (switch-over,
-  next) Gold's journal is the books and nothing posts to Ledger. Typed-in openings are listed, not sent. A GSTIN
+  next) Gold's journal is the books and nothing posts to Ledger. Typed-in openings are listed, not sent. Control accounts go to Ledger as CONTROL (1004 dues, 2004 vendors'
+  dues, bank accounts) or TAG (any other head an association marks, e.g. an asset by supplier) — `partyModeOf`. A GSTIN
   Ledger refuses brings the partner in without it, listed. Tests: `tests/ledger.test.ts` (a stand-in Ledger).
 - Uploads of spreadsheets in the browser: one reader, `frontend/src/lib/spreadsheet.ts` (`readSheetRows`,
   `rowsAsObjects`; .xlsx through exceljs, .csv).

@@ -133,3 +133,14 @@ describe('Integrata Ledger: connect, migrate, compare', () => {
     expect(st.body.data.books).toBe('GOLD');
   });
 });
+
+describe('Integrata Ledger: which control accounts are sub-ledgers', () => {
+  it("dues, vendors' dues and banks stay CONTROL; any other head an association tags is a TAG", async () => {
+    const { partyModeOf } = await import('../src/modules/ledger/ledger.service');
+    expect(partyModeOf({ code: '1004', type: 'ASSET', bp_type: { name: 'Unit / Flat' } })).toBe('CONTROL');
+    expect(partyModeOf({ code: '2004', type: 'LIABILITY', bp_type: { name: 'Vendor' } })).toBe('CONTROL');
+    expect(partyModeOf({ code: '1002', type: 'ASSET', bp_type: { name: 'Bank' } })).toBe('CONTROL');
+    expect(partyModeOf({ code: '1006', type: 'ASSET', bp_type: { name: 'Vendor' } })).toBe('TAG');
+    expect(partyModeOf({ code: '4005', type: 'EXPENSE', bp_type: { name: 'Vendor' } })).toBe('TAG');
+  });
+});
