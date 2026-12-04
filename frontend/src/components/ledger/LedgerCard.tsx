@@ -42,7 +42,8 @@ export default function LedgerCard({ associationId, operator = false }: { associ
     >
       {failed && <Alert kind="error">{failed.detail ?? failed.error}</Alert>}
       {s.ledgerConfigured === false && <Alert kind="warning">Integrata Ledger is not set up on this server (LEDGER_URL, LEDGER_PLATFORM_TOKEN, SECRETS_KEY).</Alert>}
-      {s.status === 'NOT_CONNECTED' && <p>This association's books are kept in Gold. Preparing creates its company in Integrata Ledger; nothing in Gold changes.</p>}
+      {s.status === 'NOT_CONNECTED' && <p>This association's books are kept in Gold.{operator ? ' Preparing creates its company in Integrata Ledger; nothing in Gold changes.' : ''}</p>}
+      {!operator && !connected && s.status !== 'NOT_CONNECTED' && <p>The books are being moved to Integrata Ledger. Gold keeps them until the switch-over; nothing changes in how entries are made.</p>}
       {m?.error && <Alert kind="error">{m.error}</Alert>}
       {connected && (
         <>
@@ -72,7 +73,7 @@ export default function LedgerCard({ associationId, operator = false }: { associ
       ))}
       {!!m?.vouchers?.problems.length && (
         <Alert kind="warning">
-          Entries that could not come in (fix them in Gold, then migrate again):
+          Entries that could not come in (fix them in Gold; the platform team migrates again):
           <ul>{m.vouchers.problems.slice(0, 20).map((p) => <li key={p.ref}>{p.number ?? 'Draft'}: {p.message}</li>)}</ul>
         </Alert>
       )}
