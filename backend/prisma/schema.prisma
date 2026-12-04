@@ -473,7 +473,7 @@ model MaintenanceTicket {
   association    Association    @relation(fields: [association_id], references: [id])
   // Optional — office-bearer roles (Manager, Treasurer) may not be linked to a unit
   unit_id        String?        @db.Uuid
-  unit           Unit?          @relation(fields: [unit_id], references: [id])
+  unit           Unit?          @relation(fields: [unit_id], references: [id], onDelete: Restrict)
   raised_by      String         @db.Uuid
   raiser         User           @relation("RaisedBy", fields: [raised_by], references: [id])
   category       TicketCategory
@@ -529,7 +529,7 @@ model TicketStatusLog {
   from_status    TicketStatus?
   to_status      TicketStatus
   changed_by     String?           @db.Uuid
-  changer        User?             @relation(fields: [changed_by], references: [id])
+  changer        User?             @relation(fields: [changed_by], references: [id], onDelete: Restrict)
   /// Set instead of changed_by when this transition was made by a scoped
   /// Integration API Key rather than a real user — e.g. "Integration API
   /// Key: Escalation Workflow". Same pattern as AuditLog's actor_label.
@@ -644,7 +644,7 @@ model BillPenalty {
   waive_reason   String?     @db.Text
 
   created_at     DateTime    @default(now()) @db.Timestamptz
-  updated_at     DateTime    @updatedAt @db.Timestamptz
+  updated_at     DateTime    @default(now()) @updatedAt @db.Timestamptz
 
   @@index([bill_id])
   @@index([association_id, charged_on])
@@ -787,6 +787,9 @@ model Expense {
   // plain @@unique here (Prisma's schema DSL has no WHERE clause), so it
   // only exists in that migration's raw SQL — this comment is the only trace
   // of it in schema.prisma.
+  /// The provision this expense settled (recurring expenses).
+  settled_provision ExpenseProvision?
+
   @@index([expense_date])
   @@index([category])
   @@index([status])
@@ -878,9 +881,9 @@ model RecurringExpense {
 model ExpenseProvision {
   id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   association_id      String           @db.Uuid
-  association         Association      @relation(fields: [association_id], references: [id])
+  association         Association      @relation(fields: [association_id], references: [id], onDelete: Cascade)
   recurring_expense_id String          @db.Uuid
-  recurring_expense   RecurringExpense @relation(fields: [recurring_expense_id], references: [id])
+  recurring_expense   RecurringExpense @relation(fields: [recurring_expense_id], references: [id], onDelete: Cascade)
 
   period_year         Int              @db.SmallInt
   period_month        Int              @db.SmallInt // 1-12
@@ -892,11 +895,14 @@ model ExpenseProvision {
   // relation — same soft-link convention as JournalEntry.reference_id
   // elsewhere (a FK constraint still exists at the DB level; see the migration).
   provisioning_journal_entry_id String?  @db.Uuid
+  provisioning_journal_entry    JournalEntry? @relation("ProvisionPosting", fields: [provisioning_journal_entry_id], references: [id], onDelete: SetNull)
 
   // Set once the real expense is recorded against the same recurring item in
   // the same period and this provision is reversed/settled.
   settled_expense_id            String?  @unique @db.Uuid
+  settled_expense               Expense? @relation(fields: [settled_expense_id], references: [id], onDelete: SetNull)
   settlement_journal_entry_id   String?  @db.Uuid
+  settlement_journal_entry      JournalEntry? @relation("ProvisionSettlement", fields: [settlement_journal_entry_id], references: [id], onDelete: SetNull)
   settled_at                    DateTime? @db.Timestamptz
 
   created_at DateTime @default(now()) @db.Timestamptz
@@ -1079,7 +1085,7 @@ model AuditLog {
 
   // Nullable: a failed login can occur before we know the association/user.
   association_id String?      @db.Uuid
-  association    Association? @relation(fields: [association_id], references: [id])
+  association    Association? @relation(fields: [association_id], references: [id], onDelete: Restrict)
 
   entity_type    String       @db.VarChar(50)
   // Nullable: some events (e.g. LOGIN_FAILED, bulk GENERATE) have no single row id.
@@ -1087,7 +1093,7 @@ model AuditLog {
   action         AuditAction
 
   performed_by   String?      @db.Uuid
-  performer      User?        @relation(fields: [performed_by], references: [id])
+  performer      User?        @relation(fields: [performed_by], references: [id], onDelete: Restrict)
   /// Free-text actor label for events with no user row (e.g. the phone that failed login).
   actor_label    String?      @db.VarChar(120)
 
@@ -1150,7 +1156,7 @@ enum WhatsAppStatus {
 model WhatsAppMessage {
   id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   association_id String         @db.Uuid
-  association    Association    @relation(fields: [association_id], references: [id])
+  association    Association    @relation(fields: [association_id], references: [id], onDelete: Cascade)
   /// Null for messages not tied to a person, e.g. a test send.
   user_id        String?        @db.Uuid
   user           User?          @relation("WhatsAppRecipient", fields: [user_id], references: [id])
@@ -1177,7 +1183,7 @@ model WhatsAppMessage {
   failed_at      DateTime?      @db.Timestamptz
 
   created_at     DateTime       @default(now()) @db.Timestamptz
-  updated_at     DateTime       @updatedAt @db.Timestamptz
+  updated_at     DateTime       @default(now()) @updatedAt @db.Timestamptz
 
   @@index([association_id, created_at])
   @@index([reference_type, reference_id])
@@ -1235,7 +1241,7 @@ model PaymentClaim {
   payment        Payment?           @relation(fields: [payment_id], references: [id])
 
   created_at     DateTime           @default(now()) @db.Timestamptz
-  updated_at     DateTime           @updatedAt @db.Timestamptz
+  updated_at     DateTime           @default(now()) @updatedAt @db.Timestamptz
 
   @@index([association_id, status])
   @@index([bill_id])
@@ -1605,6 +1611,8 @@ model JournalEntry {
 
   association         Association        @relation(fields: [association_id], references: [id], onDelete: Cascade)
   lines               JournalLine[]
+  provisions_posted   ExpenseProvision[] @relation("ProvisionPosting")
+  provisions_settled  ExpenseProvision[] @relation("ProvisionSettlement")
 
   @@unique([association_id, reference_code])
   @@index([association_id, voucher_type])
@@ -1645,7 +1653,7 @@ model JournalLine {
 model MenuGroupConfig {
   id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   association_id String      @db.Uuid
-  association    Association @relation(fields: [association_id], references: [id])
+  association    Association @relation(fields: [association_id], references: [id], onDelete: Cascade)
   group_id       String      @db.VarChar(50)
   role           String      @db.VarChar(50)
   enabled        Boolean     @default(true)
@@ -1704,17 +1712,17 @@ model MobileConfig {
 model FinancialYearClose {
   id                 String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   association_id     String      @db.Uuid
-  association        Association @relation(fields: [association_id], references: [id], onDelete: Cascade)
+  association        Association @relation(fields: [association_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   financial_year     String      @db.VarChar(7)   // e.g. "2024-25"
   status             String      @default("CLOSED") @db.VarChar(20)  // CLOSED | REOPENED
   net_surplus        Decimal     @db.Decimal(15, 2)
   closing_entry_id   String?     @db.VarChar(30)   // JE reference_code of closing entry (e.g. "JV-2025-26-0012")
   notes              String?     @db.Text
   closed_by_id       String?     @db.Uuid
-  closed_by          User?       @relation("FYClosedBy", fields: [closed_by_id], references: [id])
+  closed_by          User?       @relation("FYClosedBy", fields: [closed_by_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   closed_at          DateTime    @default(now()) @db.Timestamptz
   reopened_by_id     String?     @db.Uuid
-  reopened_by        User?       @relation("FYReopenedBy", fields: [reopened_by_id], references: [id])
+  reopened_by        User?       @relation("FYReopenedBy", fields: [reopened_by_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   reopened_at        DateTime?   @db.Timestamptz
 
   @@unique([association_id, financial_year])
@@ -1889,6 +1897,7 @@ model Meeting {
   agenda_items AgendaItem[]
   attendees    MeetingAttendee[]
 
+  @@index([committee_id])
   @@index([association_id, scheduled_at])
   @@index([association_id, status])
   @@map("meetings")
@@ -2028,7 +2037,7 @@ model CommitteeMember {
   /// some committees genuinely have joint convenors.
   is_convenor Boolean @default(false)
 
-  appointed_on DateTime  @default(now()) @db.Date
+  appointed_on DateTime  @default(dbgenerated("CURRENT_DATE")) @db.Date
   /// Set when someone steps down. Past members are kept so historic quorum and
   /// vote records still make sense — a meeting held last year was quorate
   /// against the committee as it stood then.
@@ -2144,7 +2153,7 @@ model MembershipNominee {
   /// Where a member nominates more than one person, in stated proportions.
   share_percent Decimal? @db.Decimal(7, 4)
 
-  recorded_on DateTime @default(now()) @db.Date
+  recorded_on DateTime @default(dbgenerated("CURRENT_DATE")) @db.Date
 
   created_at DateTime @default(now()) @db.Timestamptz
   updated_at DateTime @updatedAt @db.Timestamptz
@@ -2229,7 +2238,7 @@ model ElectionCandidate {
   /// Their flat, captured at nomination so the ballot still reads correctly if
   /// they later move or transfer.
   unit_id String @db.Uuid
-  unit    Unit   @relation(fields: [unit_id], references: [id])
+  unit    Unit   @relation(fields: [unit_id], references: [id], onDelete: NoAction)
 
   status    NominationStatus @default(PROPOSED)
   statement String?          @db.Text
@@ -2400,7 +2409,7 @@ model ComplianceOccurrence {
 model IntegrationApiKey {
   id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   association_id String      @db.Uuid
-  association    Association @relation(fields: [association_id], references: [id])
+  association    Association @relation(fields: [association_id], references: [id], onDelete: Cascade)
 
   name String @db.VarChar(120)
 

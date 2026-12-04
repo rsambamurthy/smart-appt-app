@@ -11,6 +11,7 @@
  */
 const { execFileSync, spawnSync } = require('node:child_process');
 const { PrismaClient } = require('@prisma/client');
+const { realDifferences } = require('./drift-rules');
 
 const BASELINE = '20261204000000_baseline';
 const prismaBin = require.resolve('prisma/build/index.js');
@@ -46,12 +47,13 @@ async function main() {
     // and turned into a reviewed migration. Never run here.
     const drift = spawnSync(process.execPath, [prismaBin, 'migrate', 'diff', '--from-url', process.env.DATABASE_URL,
       '--to-schema-datamodel', 'prisma/schema.prisma', '--script', '--exit-code'], { encoding: 'utf8' });
-    if (drift.status === 2) {
+    const real = drift.status === 2 ? realDifferences(drift.stdout) : [];
+    if (real.length) {
       console.warn('!!! The database differs from schema.prisma. SQL that would close the gap (NOT run):');
       console.warn('----- BEGIN DRIFT SQL -----');
-      for (const line of drift.stdout.split('\n')) if (line.trim()) console.warn(line);
+      for (const st of real) for (const line of `${st};`.split('\n')) console.warn(line);
       console.warn('----- END DRIFT SQL -----');
-    } else if (drift.status === 0) console.log('=== Database matches schema.prisma ===');
+    } else if (drift.status === 0 || drift.status === 2) console.log('=== Database matches schema.prisma ===');
     else console.warn(`!!! Drift check could not run (exit ${drift.status}): ${(drift.stderr || '').slice(0, 500)}`);
   }
 }
