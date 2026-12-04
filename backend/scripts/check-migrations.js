@@ -2,6 +2,9 @@
  * CI: the migrations folder must build exactly the schema in schema.prisma. `prisma migrate diff` from the migrations
  * to the schema must be empty, except for the objects schema.prisma cannot express (partial unique indexes and CHECK
  * constraints, written by hand in a migration): Prisma proposes dropping those, and they are allowed here by name.
+ * Also allowed: re-setting an empty-array default that the migrations already set (`SET DEFAULT ARRAY[]::VARCHAR(40)[]`).
+ * Postgres stores such a default as `(ARRAY[]::varchar[])::varchar(40)[]`, which Prisma never reads back as equal to
+ * its own, so it proposes the same default on every run.
  * Anything else means a schema change without its migration (or the reverse): add one with `prisma migrate dev`.
  */
 const { readdirSync, readFileSync } = require('node:fs');
@@ -22,7 +25,13 @@ const out = execFileSync(process.execPath, [require.resolve('prisma/build/index.
   '--from-migrations', 'prisma/migrations', '--to-schema-datamodel', 'prisma/schema.prisma', '--shadow-database-url', shadow, '--script'],
   { encoding: 'utf8' });
 const statements = out.split(';').map((s) => s.replace(/--.*$/gm, '').trim()).filter(Boolean);
+const allSql = readdirSync(dir).filter((m) => /^\d/.test(m)).map((m) => readFileSync(join(dir, m, 'migration.sql'), 'utf8')).join('\n');
+const sameEmptyArrayDefault = (s) => {
+  const m = /^ALTER TABLE "[^"]+" ALTER COLUMN "([^"]+)" SET DEFAULT (ARRAY\[\]::[A-Z]+(?:\(\d+\))?\[\])$/.exec(s.replace(/\s+/g, ' '));
+  return !!m && allSql.includes(`"${m[1]}"`) && allSql.includes(`DEFAULT ${m[2]}`);
+};
 const unexpected = statements.filter((s) => {
+  if (sameEmptyArrayDefault(s)) return false;
   const name = /DROP (?:INDEX|CONSTRAINT) "?([^"\s]+)"?/i.exec(s)?.[1];
   return !(name && handWritten.has(name));
 });
