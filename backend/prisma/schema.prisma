@@ -2504,9 +2504,31 @@ model LedgerLink {
   comparison     Json?
   compared_at    DateTime?   @db.Timestamptz
   connected_at   DateTime?   @db.Timestamptz
+  /// After switching over: when `ledger.sync` last ran, the first reason an entry is still waiting, and whether the
+  /// chart of accounts and business partners are to be sent again before the next entries.
+  synced_at      DateTime?   @db.Timestamptz
+  sync_error     String?     @db.Text
+  masters_due    Boolean     @default(false)
 
   created_at     DateTime    @default(now()) @db.Timestamptz
   updated_at     DateTime    @updatedAt @db.Timestamptz
 
   @@map("ledger_links")
+}
+
+/// Journal entries waiting to be sent to Integrata Ledger (connected associations only). Filled by the database
+/// trigger `ledger_outbox_enqueue` on journal_entries and journal_lines, so every write path is covered; emptied by
+/// the job `ledger.sync`. One row per entry; no foreign key, because a deleted entry still has to be cancelled.
+model LedgerOutbox {
+  id               BigInt   @id @default(autoincrement())
+  association_id   String   @db.Uuid
+  journal_entry_id String   @unique @db.Uuid
+  queued_at        DateTime @default(now()) @db.Timestamptz
+  /// Goes up each time the entry changes again, so a send only clears the row it read.
+  version          Int      @default(1)
+  tries            Int      @default(0)
+  last_error       String?  @db.Text
+
+  @@index([association_id, queued_at])
+  @@map("ledger_outbox")
 }

@@ -14,6 +14,8 @@ describe('jobs', () => {
       'dues.reminder 0 9 * * *',
       'tickets.slaBreach */15 * * * *',
       'visitors.qrExpiry 0 * * * *',
+      'ledger.sync * * * * *',
+      'ledger.compare 40 2 * * *',
     ]);
     for (const s of SCHEDULES) expect(jobs.names()).toContain(s.name);
     expect(jobs.names()).toContain('notification.dispatch');

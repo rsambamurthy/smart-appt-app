@@ -4,7 +4,7 @@
  * schedule in every instance and dropped notifications whenever REDIS_URL was missing.
  *
  * Schedules are in IST (Asia/Kolkata): 00:05 bills, 06:00 recurring expenses, 09:00 dues reminders, 23:30 month-end
- * provisions. The jobs work out "today" as the IST day too (`istToday`, config/timezone.ts).
+ * provisions, every minute journal entries to Integrata Ledger, 02:40 the nightly Ledger comparison. The jobs work out "today" as the IST day too (`istToday`, config/timezone.ts).
  * Tests and scripts (NODE_ENV=test or JOBS_ENABLED=false) run an enqueued job straight away instead.
  */
 import { createJobs, type Jobs, type Schedule } from '@integrata/server-kit';
@@ -18,7 +18,7 @@ import { runSlaBreachChecker } from './workers/sla-breach-checker';
 import { runVisitorQrExpiry } from './workers/visitor-qr-expiry';
 import { runAutoGenerateBills } from '../services/scheduler.service';
 import { ASSOCIATION_TZ } from '../config/timezone';
-import { migrate as migrateToLedger } from '../modules/ledger/ledger.service';
+import { compareConnected, migrate as migrateToLedger, syncAll as syncLedger, syncAssociation } from '../modules/ledger/ledger.service';
 
 export const jobs: Jobs = createJobs({
   databaseUrl: process.env.DATABASE_URL ?? '',
@@ -40,6 +40,10 @@ jobs.defineJob('tickets.slaBreach', () => runSlaBreachChecker(), sweep);
 jobs.defineJob('visitors.qrExpiry', () => runVisitorQrExpiry(), sweep);
 // Integrata Ledger: one association's migration and comparison (started by the platform operator; re-run by hand).
 jobs.defineJob<{ associationId: string }>('ledger.migrate', async ({ associationId }) => { await migrateToLedger(associationId); }, { retryLimit: 0, expireInSeconds: 2 * 60 * 60 });
+// After switching over: send queued journal entries (every minute, or at once for one association), and compare
+// every connected association's books with Ledger's each night.
+jobs.defineJob<{ associationId?: string }>('ledger.sync', async (d) => { if (d?.associationId) await syncAssociation(d.associationId); else await syncLedger(); }, sweep);
+jobs.defineJob('ledger.compare', () => compareConnected(), sweep);
 
 // Not scheduled: runBillGenerator (jobs/workers/bill-generator.ts) overlaps dues.autoGenerate and could make duplicate
 // bills; it stays off until the two are reconciled into one path.
@@ -51,4 +55,6 @@ export const SCHEDULES: Schedule[] = [
   { name: 'dues.reminder', cron: '0 9 * * *' },
   { name: 'tickets.slaBreach', cron: '*/15 * * * *' },
   { name: 'visitors.qrExpiry', cron: '0 * * * *' },
+  { name: 'ledger.sync', cron: '* * * * *' },
+  { name: 'ledger.compare', cron: '40 2 * * *' },
 ];

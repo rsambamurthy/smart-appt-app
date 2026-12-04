@@ -73,8 +73,17 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
   every journal entry with its number and status, closed years, finish) and compares every financial year to the
   paisa (`ledgerClient` from `@integrata/api-kit`) — from the association's page (`components/ledger/LedgerCard.tsx`).
   Keys are sealed with the server kit's `secretBox` (`SECRETS_KEY`). Env: `LEDGER_URL`, `LEDGER_PLATFORM_TOKEN`,
-  `SECRETS_KEY`. Status PREPARED → MIGRATING → MIGRATED / DIFFERS / FAILED → CONNECTED; until CONNECTED (switch-over,
-  next) Gold's journal is the books and nothing posts to Ledger. Typed-in openings are listed, not sent. Control accounts go to Ledger as CONTROL (1004 dues, 2004 vendors'
+  `SECRETS_KEY`. Status PREPARED → MIGRATING → MIGRATED / DIFFERS / FAILED → CONNECTED; until CONNECTED Gold's journal is
+  the books and nothing posts to Ledger.
+  - **Switch-over** (`connect`, platform operator, only when MIGRATED): Ledger keeps the books. Gold still writes its
+    own journal (its screens and reports read it) and mirrors it: the database trigger `ledger_outbox_enqueue` (migration
+    `20261204300000_ledger_sync`) queues every insert / change / delete of a connected association's journal entries
+    and lines in `ledger_outbox` — never add a write path that skips the tables. Job `ledger.sync` (every minute)
+    sends each queued entry as it now stands (`PUT /vouchers/external/:ref`, `voucherOf` shared with the migration;
+    a deleted one is cancelled); Ledger replaces a changed posted voucher (`-R2`). `NOT_IN_LEDGER` → accounts and
+    partners are sent and the entry tried again; failures stay queued with their reason (card: waiting / not accepted
+    yet). Years follow the entries. Job `ledger.compare` (02:40) compares every connected association nightly.
+    "Send everything again" (`resend`) re-queues all entries and the masters. Reports from Ledger come next. Typed-in openings are listed, not sent. Control accounts go to Ledger as CONTROL (1004 dues, 2004 vendors'
   dues, bank accounts) or TAG (any other head an association marks, e.g. an asset by supplier) — `partyModeOf`. A GSTIN
   Ledger refuses brings the partner in without it, listed. Tests: `tests/ledger.test.ts` (a stand-in Ledger).
 - Uploads of spreadsheets in the browser: one reader, `frontend/src/lib/spreadsheet.ts` (`readSheetRows`,

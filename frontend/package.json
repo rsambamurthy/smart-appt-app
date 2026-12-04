@@ -25,7 +25,7 @@
     "@capacitor/ios": "^6.2.1",
     "@capacitor/push-notifications": "^6.0.0",
     "@capacitor/share": "^6.0.0",
-    "@integrata/ui": "https://codeload.github.com/rsambamurthy/integrata-platform/tar.gz/579183408e8c78d6cdcc5496ff911eaa2744623a",
+    "@integrata/ui": "https://codeload.github.com/rsambamurthy/integrata-platform/tar.gz/18fd5b6d1b118768edf95dc9a56ce447135cffa4",
     "@reduxjs/toolkit": "^2.2.6",
     "axios": "^1.7.2",
     "exceljs": "^4.4.0",

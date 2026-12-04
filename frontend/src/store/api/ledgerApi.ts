@@ -20,7 +20,10 @@ export interface LedgerStatus {
     openingsNotImported?: { code?: string; ref?: string; name: string; opening: { amount: string; side: string; date?: string | null } }[];
   } | null;
   comparison?: { matches: boolean; years: LedgerYear[] } | null;
+  /** After switching over: entries waiting to go to Ledger, those that failed at least once, the last run and why. */
+  waiting?: number; failing?: number; syncedAt?: string | null; syncError?: string | null;
 }
+export type LedgerAction = 'prepare' | 'migrate' | 'compare' | 'connect' | 'resend';
 
 export const ledgerApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
@@ -28,7 +31,7 @@ export const ledgerApi = baseApi.injectEndpoints({
       query: (associationId) => (associationId ? `/ledger/associations/${associationId}` : '/ledger'),
       providesTags: ['Ledger'],
     }),
-    ledgerAction: builder.mutation<{ data: LedgerStatus }, { associationId: string; action: 'prepare' | 'migrate' | 'compare' }>({
+    ledgerAction: builder.mutation<{ data: LedgerStatus }, { associationId: string; action: LedgerAction }>({
       query: ({ associationId, action }) => ({ url: `/ledger/associations/${associationId}/${action}`, method: 'POST', body: {} }),
       invalidatesTags: ['Ledger'],
     }),

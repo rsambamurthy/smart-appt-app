@@ -1,6 +1,6 @@
 /**
- * An association's books in Integrata Ledger — step 1 of the switch-over: connect, migrate, compare. Gold keeps its
- * own journal exactly as today until the association switches over (status CONNECTED, next PR).
+ * An association's books in Integrata Ledger: prepare, migrate, compare, then switch over (status CONNECTED), after
+ * which every change to Gold's journal is sent to Ledger (see "Switch-over" below).
  *
  * - `prepare` (platform operator): creates the association's company in Ledger and two keys — `gold` (posting, tagged
  *   with the association id) and a migration key — sealed with the server kit's secretBox.
@@ -119,6 +119,57 @@ interface MigrationReport {
   error?: string;
 }
 
+type Client = ReturnType<typeof ledgerClient>;
+
+/** Accounts, then business partners. A GSTIN Ledger refuses (wrong check digit, wrong state) doesn't stop the
+ *  partner: it comes in without it and is listed, so history isn't held up by a typing mistake on a master record. */
+async function sendMasters(lg: Client, associationId: string) {
+  const acc = await lg.migration.accounts({ accounts: await accountsOf(associationId) });
+  const parties = await partiesOf(associationId);
+  let pr = await lg.migration.parties({ kind: 'bp', parties });
+  const bad = new Set(pr.problems.filter((x) => /GSTIN|state code/i.test(x.message)).map((x) => x.ref));
+  const withoutGstin = parties.filter((p) => bad.has(p.ref)).map((p) => ({ ref: p.ref, name: p.name, gstin: p.gstin ?? '', reason: pr.problems.find((x) => x.ref === p.ref)!.message }));
+  if (bad.size) {
+    const again = await lg.migration.parties({ kind: 'bp', parties: parties.filter((p) => bad.has(p.ref)).map((p) => ({ ...p, gstin: null })) });
+    pr = { ...pr, created: pr.created + again.created, problems: [...pr.problems.filter((x) => !bad.has(x.ref)), ...again.problems] };
+  }
+  return {
+    accounts: { created: acc.created, updated: acc.updated },
+    parties: { created: pr.created, updated: pr.updated, withoutGstin, problems: pr.problems },
+    openingsNotImported: [...acc.openingsNotImported, ...pr.openingsNotImported],
+  };
+}
+
+const accountCodes = async (associationId: string) =>
+  new Map((await prisma.account.findMany({ where: { association_id: associationId }, select: { id: true, code: true } })).map((a) => [a.id, a.code]));
+
+type EntryWithLines = Prisma.JournalEntryGetPayload<{ include: { lines: true } }>;
+
+/** One journal entry in Ledger's shape — the same for the migration and for keeping it in step afterwards. */
+export function voucherOf(e: EntryWithLines, codes: Map<string, string>) {
+  return {
+    number: e.status === 'DRAFT' ? null : e.reference_code, type: e.voucher_type, date: ymd(e.entry_date)!, narration: e.narration,
+    status: e.status, cancelReason: e.cancellation_reason, postedAt: e.posted_at?.toISOString() ?? null, cancelledAt: e.cancelled_at?.toISOString() ?? null,
+    source: e.reference_type ? { type: e.reference_type, id: e.reference_id } : null,
+    lines: e.lines.map((x) => ({
+      accountCode: codes.get(x.account_id)!, partyRef: x.business_partner_id,
+      debit: Number(x.debit) ? amount(x.debit) : undefined, credit: Number(x.credit) ? amount(x.credit) : undefined, narration: x.narration,
+    })),
+  };
+}
+
+/** Closed and reopened years, each with Gold's own closing entry. */
+async function sendYears(lg: Client, associationId: string) {
+  const closes = await prisma.financialYearClose.findMany({ where: { association_id: associationId } });
+  if (!closes.length) return null;
+  const closing = await prisma.journalEntry.findMany({ where: { association_id: associationId, reference_code: { in: closes.map((c) => c.closing_entry_id).filter(Boolean) as string[] } }, select: { id: true, reference_code: true } });
+  const y = await lg.migration.years({ years: closes.map((c) => ({
+    financialYear: c.financial_year, status: c.status === 'REOPENED' ? 'REOPENED' : 'CLOSED', netSurplus: amount(c.net_surplus),
+    closingVoucherRef: closing.find((j) => j.reference_code === c.closing_entry_id)?.id ?? null, closedAt: c.closed_at.toISOString(),
+  })) });
+  return y.years;
+}
+
 export async function migrate(associationId: string) {
   const l = await link(associationId);
   if (l.status === 'CONNECTED') throw new ConflictError('This association has already switched over to Integrata Ledger.');
@@ -126,25 +177,14 @@ export async function migrate(associationId: string) {
   await prisma.ledgerLink.update({ where: { id: l.id }, data: { status: 'MIGRATING', migration: report as never } });
   const lg = clientFor(l, 'migration');
   try {
-    // 1. Accounts.
-    const acc = await lg.migration.accounts({ accounts: await accountsOf(associationId) });
-    report.accounts = { created: acc.created, updated: acc.updated };
-
-    // 2. Business partners. A GSTIN Ledger refuses (wrong check digit, wrong state) doesn't stop the partner: it comes in
-    //    without it and is listed, so history isn't held up by a typing mistake on a master record.
-    const parties = await partiesOf(associationId);
-    let pr = await lg.migration.parties({ kind: 'bp', parties });
-    const bad = new Set(pr.problems.filter((x) => /GSTIN|state code/i.test(x.message)).map((x) => x.ref));
-    const withoutGstin = parties.filter((p) => bad.has(p.ref)).map((p) => ({ ref: p.ref, name: p.name, gstin: p.gstin ?? '', reason: pr.problems.find((x) => x.ref === p.ref)!.message }));
-    if (bad.size) {
-      const again = await lg.migration.parties({ kind: 'bp', parties: parties.filter((p) => bad.has(p.ref)).map((p) => ({ ...p, gstin: null })) });
-      pr = { ...pr, created: pr.created + again.created, problems: [...pr.problems.filter((x) => !bad.has(x.ref)), ...again.problems] };
-    }
-    report.parties = { created: pr.created, updated: pr.updated, withoutGstin, problems: pr.problems };
-    report.openingsNotImported = [...acc.openingsNotImported, ...pr.openingsNotImported];
+    // 1–2. Accounts and business partners.
+    const m = await sendMasters(lg, associationId);
+    report.accounts = m.accounts;
+    report.parties = m.parties;
+    report.openingsNotImported = m.openingsNotImported;
 
     // 3. Journal entries, oldest first, in batches.
-    const codes = new Map((await prisma.account.findMany({ where: { association_id: associationId }, select: { id: true, code: true } })).map((a) => [a.id, a.code]));
+    const codes = await accountCodes(associationId);
     const v = { imported: 0, skipped: 0, problems: [] as NonNullable<MigrationReport['vouchers']>['problems'] };
     for (let skip = 0; ; skip += BATCH) {
       const entries = await prisma.journalEntry.findMany({
@@ -154,15 +194,7 @@ export async function migrate(associationId: string) {
       if (!entries.length) break;
       const r = await lg.migration.vouchers({
         partyKind: 'bp',
-        vouchers: entries.map((e) => ({
-          ref: e.id, number: e.status === 'DRAFT' ? null : e.reference_code, type: e.voucher_type, date: ymd(e.entry_date), narration: e.narration,
-          status: e.status, cancelReason: e.cancellation_reason, postedAt: e.posted_at?.toISOString() ?? null, cancelledAt: e.cancelled_at?.toISOString() ?? null,
-          source: e.reference_type ? { type: e.reference_type, id: e.reference_id } : null,
-          lines: e.lines.map((x) => ({
-            accountCode: codes.get(x.account_id), partyRef: x.business_partner_id,
-            debit: Number(x.debit) ? amount(x.debit) : undefined, credit: Number(x.credit) ? amount(x.credit) : undefined, narration: x.narration,
-          })),
-        })),
+        vouchers: entries.map((e) => ({ ref: e.id, ...voucherOf(e, codes) })),
       });
       v.imported += r.imported; v.skipped += r.skipped;
       v.problems.push(...r.problems.map(({ ref, number, message }) => ({ ref, number, message })));
@@ -171,15 +203,8 @@ export async function migrate(associationId: string) {
     report.vouchers = v;
 
     // 4. Closed years, with Gold's own closing entry.
-    const closes = await prisma.financialYearClose.findMany({ where: { association_id: associationId } });
-    if (closes.length) {
-      const closing = await prisma.journalEntry.findMany({ where: { association_id: associationId, reference_code: { in: closes.map((c) => c.closing_entry_id).filter(Boolean) as string[] } }, select: { id: true, reference_code: true } });
-      const y = await lg.migration.years({ years: closes.map((c) => ({
-        financialYear: c.financial_year, status: c.status === 'REOPENED' ? 'REOPENED' : 'CLOSED', netSurplus: amount(c.net_surplus),
-        closingVoucherRef: closing.find((j) => j.reference_code === c.closing_entry_id)?.id ?? null, closedAt: c.closed_at.toISOString(),
-      })) });
-      report.years = y.years;
-    }
+    const years = await sendYears(lg, associationId);
+    if (years) report.years = years;
 
     // 5. Numbering carries on after Gold's last numbers.
     await lg.migration.finish();
@@ -241,11 +266,112 @@ export async function compare(associationId: string) {
   return view(row);
 }
 
+
+// ── Switch-over: Ledger keeps the books ──────────────────────────────────────────────────────────────────────────
+
+/**
+ * Switch an association over (platform operator), once every year matches. From then on Ledger holds its books:
+ * every journal entry Gold makes, changes, cancels or deletes is queued in `ledger_outbox` by a database trigger
+ * (so no write path can be missed) and sent by the job `ledger.sync` as the entry now stands
+ * (`PUT /vouchers/external/:ref`). Everything is queued once at the switch, so entries made since the migration go too.
+ */
+export async function connect(associationId: string) {
+  const l = await link(associationId);
+  if (l.status === 'CONNECTED') throw new ConflictError('This association has already switched over to Integrata Ledger.');
+  if (l.status !== 'MIGRATED') throw new UnprocessableError('Switch over only when every year matches: migrate (or compare) again until the status is "Migrated — every year matches".');
+  await prisma.ledgerLink.update({ where: { id: l.id }, data: { status: 'CONNECTED', connected_at: new Date(), sync_error: null } });
+  await queueAll(associationId);
+  logger.info('ledger: connected', { associationId });
+  return status(associationId);
+}
+
+/** Queue every entry again (and the masters): "Send everything again". Safe: unchanged entries are left as they are. */
+export async function queueAll(associationId: string) {
+  await prisma.$executeRaw`
+    INSERT INTO ledger_outbox (association_id, journal_entry_id)
+    SELECT association_id, id FROM journal_entries WHERE association_id = ${associationId}::uuid
+    ON CONFLICT (journal_entry_id) DO UPDATE SET version = ledger_outbox.version + 1, queued_at = now(), tries = 0, last_error = NULL`;
+  await prisma.ledgerLink.update({ where: { association_id: associationId }, data: { masters_due: true } });
+}
+
+const SYNC_BATCH = 200;
+const errorText = (e: unknown) => (e instanceof LedgerError ? `${e.message}${e.code ? ` (${e.code})` : ''}` : (e as Error).message);
+
+/**
+ * Send what is queued for one connected association, oldest first. Each entry goes as it now stands; its queue row is
+ * removed only if nothing changed it meanwhile (same `version`), so a change made during the send goes next time.
+ * Accounts and partners Ledger doesn't have yet are sent first and the entry tried again. A failure stays queued with
+ * its reason and is retried on the next run; it never stops Gold.
+ */
+export async function syncAssociation(associationId: string) {
+  const l = await prisma.ledgerLink.findUnique({ where: { association_id: associationId } });
+  if (!l || l.status !== 'CONNECTED') return { sent: 0, failed: 0 };
+  const lg = clientFor(l, 'posting');
+  let masters = l.masters_due;
+  const mastersClient = () => clientFor(l, 'migration');
+  if (masters) { await sendMasters(mastersClient(), associationId); masters = false; await prisma.ledgerLink.update({ where: { id: l.id }, data: { masters_due: false } }); }
+  const codes = await accountCodes(associationId);
+  let sent = 0, failed = 0;
+  const rows = await prisma.ledgerOutbox.findMany({ where: { association_id: associationId }, orderBy: { queued_at: 'asc' }, take: SYNC_BATCH });
+  for (const row of rows) {
+    try {
+      const e = await prisma.journalEntry.findUnique({ where: { id: row.journal_entry_id }, include: { lines: true } });
+      const send = async () => (e && e.association_id === associationId
+        ? lg.vouchers.syncExternal(e.id, { partyKind: 'bp', ...voucherOf(e, codes) })
+        : lg.vouchers.cancelExternal(row.journal_entry_id, 'Deleted in SmartAppt Gold'));
+      try {
+        await send();
+      } catch (err) {
+        if (!(err instanceof LedgerError && err.code === 'NOT_IN_LEDGER')) throw err;
+        await sendMasters(mastersClient(), associationId);
+        for (const [k, v] of await accountCodes(associationId)) codes.set(k, v);
+        await send();
+      }
+      await prisma.ledgerOutbox.deleteMany({ where: { id: row.id, version: row.version } });
+      sent++;
+    } catch (err) {
+      failed++;
+      await prisma.ledgerOutbox.updateMany({ where: { id: row.id, version: row.version }, data: { tries: { increment: 1 }, last_error: errorText(err).slice(0, 1000) } });
+      if (err instanceof LedgerError && err.code === 'LEDGER_UNREACHABLE') break;
+    }
+  }
+  // A year closed or reopened in Gold: its status and closing entry follow the entries.
+  if (sent) await sendYears(mastersClient(), associationId).catch((err) => { failed++; logger.warn('ledger: years not sent', { associationId, error: errorText(err) }); });
+  const firstError = failed ? (await prisma.ledgerOutbox.findFirst({ where: { association_id: associationId, last_error: { not: null } }, orderBy: { queued_at: 'asc' }, select: { last_error: true } }))?.last_error ?? null : null;
+  await prisma.ledgerLink.update({ where: { id: l.id }, data: { synced_at: new Date(), sync_error: firstError } });
+  if (sent || failed) logger.info('ledger: synced', { associationId, sent, failed });
+  return { sent, failed };
+}
+
+/** The job `ledger.sync` (every minute): every connected association with something queued. */
+export async function syncAll() {
+  const due = await prisma.ledgerOutbox.findMany({ distinct: ['association_id'], select: { association_id: true } });
+  for (const { association_id } of due) {
+    await syncAssociation(association_id).catch((err) => logger.error('ledger: sync failed', { associationId: association_id, error: errorText(err) }));
+  }
+}
+
+/** The job `ledger.compare` (nightly): each connected association with nothing waiting is compared, year by year. */
+export async function compareConnected() {
+  const links = await prisma.ledgerLink.findMany({ where: { status: 'CONNECTED' }, select: { association_id: true } });
+  for (const { association_id } of links) {
+    if (await prisma.ledgerOutbox.count({ where: { association_id } })) continue;
+    try {
+      const v = await compare(association_id);
+      if (!(v.comparison as { matches?: boolean } | null)?.matches) logger.error('ledger: books differ after switching over', { associationId: association_id });
+    } catch (err) { logger.error('ledger: nightly comparison failed', { associationId: association_id, error: errorText(err) }); }
+  }
+}
+
 // ── Status ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** What the screens show; never the keys. */
-export function view(l: { status: string; ledger_url: string; company_id: string; migration: unknown; migrated_at: Date | null; comparison: unknown; compared_at: Date | null; connected_at: Date | null; created_at: Date }) {
+export function view(
+  l: { status: string; ledger_url: string; company_id: string; migration: unknown; migrated_at: Date | null; comparison: unknown; compared_at: Date | null; connected_at: Date | null; created_at: Date; synced_at?: Date | null; sync_error?: string | null },
+  queue?: { waiting: number; failing: number },
+) {
   return {
+    syncedAt: l.synced_at ?? null, syncError: l.sync_error ?? null, waiting: queue?.waiting ?? 0, failing: queue?.failing ?? 0,
     status: l.status, ledgerUrl: l.ledger_url, companyId: l.company_id, preparedAt: l.created_at,
     migration: l.migration, migratedAt: l.migrated_at, comparison: l.comparison, comparedAt: l.compared_at, connectedAt: l.connected_at,
     books: l.status === 'CONNECTED' ? 'LEDGER' : 'GOLD',
@@ -254,5 +380,10 @@ export function view(l: { status: string; ledger_url: string; company_id: string
 
 export async function status(associationId: string) {
   const l = await prisma.ledgerLink.findUnique({ where: { association_id: associationId } });
-  return l ? view(l) : { status: 'NOT_CONNECTED', books: 'GOLD', ledgerConfigured: ledgerConfig().ready };
+  if (!l) return { status: 'NOT_CONNECTED' as const, books: 'GOLD' as const, ledgerConfigured: ledgerConfig().ready };
+  const [waiting, failing] = await Promise.all([
+    prisma.ledgerOutbox.count({ where: { association_id: associationId } }),
+    prisma.ledgerOutbox.count({ where: { association_id: associationId, tries: { gt: 0 } } }),
+  ]);
+  return view(l, { waiting, failing });
 }
