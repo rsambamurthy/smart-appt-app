@@ -64,6 +64,27 @@ describe('permissions', () => {
   });
 });
 
+describe('accounting screens', () => {
+  it('whoever can see the books gets the account heads for the Ledger list, but cannot add one', async () => {
+    const r = await as(b.committee).get(`${API}/accounting/accounts`);
+    expect(r.status).toBe(200);
+    await as(b.committee).post(`${API}/accounting/accounts`, { code: '9999', name: 'Test', type: 'EXPENSE' }).expect(403);
+    await as(b.residents[0]).get(`${API}/accounting/accounts`).expect(403);
+  });
+
+  it('a treasurer whose role lost posting can still list account heads with accounting.view', async () => {
+    const aid = b.manager.association_id;
+    await as(b.treasurer).get(`${API}/system/permissions`).expect(200); // creates the association's roles
+    const t = await prisma.role.findUniqueOrThrow({ where: { association_id_key: { association_id: aid, key: 'TREASURER' } } });
+    await prisma.role.update({ where: { id: t.id }, data: { permissions: t.permissions.filter((p) => p !== 'accounting.post') } });
+    try {
+      expect((await as(b.treasurer).get(`${API}/accounting/accounts`)).status).toBe(200);
+    } finally {
+      await prisma.role.update({ where: { id: t.id }, data: { permissions: t.permissions } });
+    }
+  });
+});
+
 describe('Administration → Roles (as VendorGate)', () => {
   it('lists the five built-in roles with their permissions and who holds them', async () => {
     const r = await as(b.manager).get(`${API}/roles`).expect(200);

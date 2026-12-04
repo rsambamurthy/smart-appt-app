@@ -12,6 +12,14 @@ const EXCEPTIONS: Record<string, string> = {
   // The Treasurer could read the compliance items list (its menu default) but not the compliance calendar page that
   // shows it (server: Manager and Committee). The page is governance.view's, so the Treasurer has neither now.
   'GET /api/v1/governance/compliance/items': 'MANAGER,COMMITTEE',
+  // Reading account heads and business partners needs only accounting.view (December 2026): the Ledger's account list
+  // was empty for anyone who could see the books but not post to them.
+  'GET /api/v1/accounting/accounts': 'MANAGER,TREASURER,COMMITTEE',
+  'GET /api/v1/accounting/bp-types': 'MANAGER,TREASURER,COMMITTEE',
+  'GET /api/v1/accounting/service-types': 'MANAGER,TREASURER,COMMITTEE',
+  'GET /api/v1/accounting/bp-masters': 'MANAGER,TREASURER,COMMITTEE',
+  'GET /api/v1/accounting/bp-masters/units': 'MANAGER,TREASURER,COMMITTEE',
+  'GET /api/v1/accounting/bp-masters/units/with-balances': 'MANAGER,TREASURER,COMMITTEE',
 };
 
 function allows(role: string, g: Guard): boolean {
