@@ -9,7 +9,7 @@ import { authenticate } from '../../middleware/auth';
 import { can, platformOnly } from '../../middleware/permissions';
 import { jobs } from '../../jobs/queue';
 import prisma from '../../config/database';
-import { NotFoundError, UnprocessableError } from '../../utils/errors';
+import { ConflictError, NotFoundError, UnprocessableError } from '../../utils/errors';
 import { AuthRequest } from '../../types';
 import * as ledger from './ledger.service';
 
@@ -29,7 +29,7 @@ router.get('/associations/:id', platformOnly, h(async (req, res) => { res.json({
 router.post('/associations/:id/prepare', platformOnly, h(async (req, res) => { res.status(201).json({ data: await ledger.prepare(await association(req.params.id as string)) }); }) as never);
 router.post('/associations/:id/migrate', platformOnly, h(async (req, res) => {
   const id = await association(req.params.id as string);
-  await ledger.status(id);
+  if ((await ledger.status(id)).status === 'CONNECTED') throw new ConflictError('This association has already switched over to Integrata Ledger.');
   await jobs.enqueue('ledger.migrate', { associationId: id }, { singletonKey: `ledger.migrate:${id}` });
   res.status(202).json({ data: await ledger.status(id), message: 'Migration started; the status shows its progress and the comparison when done.' });
 }) as never);

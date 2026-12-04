@@ -228,7 +228,7 @@ describe('Integrata Ledger: switching over', () => {
     calls.length = 0;
     const r = await as(operator).post(`${API}/ledger/associations/${s.associationId}/resend`, {});
     expect(r.status).toBe(202);
-    expect(calls.filter((c) => c.method === 'PUT').length).toBe(await prisma.journalEntry.count({ where: { association_id: s.associationId } }));
+    expect(calls.filter((c) => c.method === 'PUT' && c.path.startsWith('/api/v1/vouchers/external/')).length).toBe(await prisma.journalEntry.count({ where: { association_id: s.associationId } }));
     expect(calls[0].path).toBe('/api/v1/migration/accounts');
   });
 });
