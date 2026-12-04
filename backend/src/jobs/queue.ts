@@ -18,6 +18,7 @@ import { runSlaBreachChecker } from './workers/sla-breach-checker';
 import { runVisitorQrExpiry } from './workers/visitor-qr-expiry';
 import { runAutoGenerateBills } from '../services/scheduler.service';
 import { ASSOCIATION_TZ } from '../config/timezone';
+import { migrate as migrateToLedger } from '../modules/ledger/ledger.service';
 
 export const jobs: Jobs = createJobs({
   databaseUrl: process.env.DATABASE_URL ?? '',
@@ -37,6 +38,9 @@ jobs.defineJob('expenses.provision', () => runExpenseProvisioner(), sweep);
 jobs.defineJob('dues.reminder', () => runDuesReminder(), sweep);
 jobs.defineJob('tickets.slaBreach', () => runSlaBreachChecker(), sweep);
 jobs.defineJob('visitors.qrExpiry', () => runVisitorQrExpiry(), sweep);
+// Integrata Ledger: one association's migration and comparison (started by the platform operator; re-run by hand).
+jobs.defineJob<{ associationId: string }>('ledger.migrate', async ({ associationId }) => { await migrateToLedger(associationId); }, { retryLimit: 0, expireInSeconds: 2 * 60 * 60 });
+
 // Not scheduled: runBillGenerator (jobs/workers/bill-generator.ts) overlaps dues.autoGenerate and could make duplicate
 // bills; it stays off until the two are reconciled into one path.
 
