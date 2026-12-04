@@ -19,6 +19,7 @@ import { secretBox } from '@integrata/server-kit';
 import prisma from '../../config/database';
 import logger from '../../utils/logger';
 import { ConflictError, NotFoundError, UnprocessableError } from '../../utils/errors';
+import { BP_TYPE_BANK, BP_TYPE_UNIT, BP_TYPE_VENDOR } from '../accounting/bp-type.seed';
 
 const BATCH = 500;
 
@@ -69,6 +70,21 @@ export async function prepare(associationId: string) {
 
 // ── Migrate ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Which of Gold's control accounts are true sub-ledgers in Ledger (CONTROL: a partner of their own type on every
+ * line) and which only name a partner for analysis (TAG: any partner). Gold's sub-ledgers are the ones it seeds: dues
+ * receivable 1004 (Unit / Flat), vendors' dues 2004 (Vendor), and bank accounts (Bank). Every other head an
+ * association marks as a control account — an asset by supplier (Water Motor), spend per vendor — is a TAG: Gold
+ * itself accepts any partner on them.
+ */
+export function partyModeOf(a: { code: string; type: string; bp_type: { name: string } | null }): 'CONTROL' | 'TAG' {
+  const t = a.bp_type?.name;
+  if (a.code === '1004' && t === BP_TYPE_UNIT) return 'CONTROL';
+  if (a.code === '2004' && t === BP_TYPE_VENDOR) return 'CONTROL';
+  if (a.type === 'ASSET' && t === BP_TYPE_BANK) return 'CONTROL';
+  return 'TAG';
+}
+
 /** Gold's chart of accounts in Ledger's shape (control accounts carry their business-partner type). */
 async function accountsOf(associationId: string) {
   const rows = await prisma.account.findMany({ where: { association_id: associationId }, include: { bp_type: true, parent: { select: { code: true } } }, orderBy: [{ sort_order: 'asc' }, { code: 'asc' }] });
@@ -76,6 +92,7 @@ async function accountsOf(associationId: string) {
     code: a.code, name: a.name, type: a.type, subType: a.sub_type, parentCode: a.parent?.code ?? null, isGroup: a.is_group, isActive: a.is_active,
     sortOrder: a.sort_order,
     partyType: a.is_control_account && a.bp_type ? { name: a.bp_type.name, side: a.bp_type.side } : null,
+    partyMode: a.is_control_account && a.bp_type ? partyModeOf(a) : undefined,
     opening: a.opening_balance != null ? { amount: amount(a.opening_balance), side: a.opening_balance_type ?? 'DEBIT', date: ymd(a.opening_balance_date) } : null,
   }));
 }
