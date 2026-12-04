@@ -19,9 +19,14 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
 ### Differences from the Integrata Standard
 - **Prisma, not Drizzle.** 65 tables, versioned Prisma migrations and live data. Schema changes: edit
   `backend/prisma/schema.prisma`, then `npx prisma migrate dev --name <what>`.
-  - The migration history does not replay on an empty database (a later migration uses a type made outside it), and
-    `start.sh` baselines every migration as applied when `migrate deploy` fails. CI reports the replay as a known issue;
-    tests build their database with `prisma db push`. To fix before the next schema change.
+  - Migrations start from `prisma/migrations/20261204000000_baseline` (generated from schema.prisma, plus the partial
+    unique indexes and CHECK constraints schema.prisma can't express). The earlier history, which didn't replay on an
+    empty database, is kept in `prisma/migrations-history/` for reference only — never move it back.
+  - Start-up (`start.sh` → `scripts/migrate-start.js`): a database made before the baseline records it as applied
+    once; then `migrate deploy`; **a failed migration stops the start** (nothing is ever marked applied without
+    running); drift from schema.prisma is logged. CI builds the test database from the migrations, checks they match
+    schema.prisma (`scripts/check-migrations.js`) and runs start-up against a database made before the baseline.
+  - Hand-written partial indexes / CHECK constraints go in a migration; the check allows them by name.
 - **CommonJS backend.** The kits are ESM; the backend loads them with `require()` (Node 22, `require(esm)`) and
   TypeScript `"module": "nodenext"`. A dynamic `import()` of our own files needs the `.js` extension.
 - **The internal API is at `/api/v1`** (web and mobile apps), so it is not the standard's public API path. A public
