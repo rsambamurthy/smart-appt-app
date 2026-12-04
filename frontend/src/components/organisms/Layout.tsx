@@ -12,6 +12,7 @@ import { useEntitlements } from '../../hooks/useEntitlements';
 import type { ModuleKey } from '../../store/api/subscriptionsApi';
 import AssistantLauncher from './AssistantLauncher';
 import SubscriptionBanner from '../molecules/SubscriptionBanner';
+import BooksBanner from '../ledger/BooksBanner';
 
 export interface NavItem {
   id: string;
@@ -81,6 +82,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'admin_roles',          label: 'Roles',                 path: '/admin/roles',          roles: ['SUPER_USER', 'MANAGER'], dot: '#0095db', end: true },
       { id: 'system_mobile_menu',   label: 'Mobile Menu by Role',   path: '/admin/mobile-menu',    roles: ['SUPER_USER', 'MANAGER'], dot: '#7c3aed', end: true },
       { id: 'system_audit_log',     label: 'Audit Trail',           path: '/admin/audit-log',      roles: ['SUPER_USER', 'MANAGER'], dot: '#dc2626', end: true },
+      { id: 'system_ledger',        label: 'Integrata Ledger',      path: '/admin/ledger',         roles: ['SUPER_USER', 'MANAGER', 'TREASURER', 'COMMITTEE'], dot: '#312e81', end: true },
       // SUPER_USER only by default. Branding (permission branding.manage) is granted to an association by the
       // platform, not chosen by the association on its Roles screen.
       { id: 'system_branding',      label: 'Branding',              path: '/admin/branding',       roles: ['SUPER_USER'], dot: '#f59e0b', end: true },
@@ -513,6 +515,7 @@ function WebLayout({ children }: { children: React.ReactNode }) {
         {/* ── Main Content ── */}
         <main className="sa-main">
           <SubscriptionBanner expiring={expiring} lapsed={lapsed} />
+          {location.pathname.startsWith('/accounting') && <BooksBanner />}
           {children}
         </main>
       </div>

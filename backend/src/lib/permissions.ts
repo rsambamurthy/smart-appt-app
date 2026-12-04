@@ -32,7 +32,7 @@ const GROUPS: { name: string; rows: Row[] }[] = [
   ] },
   { name: 'Accounting', rows: [
     { code: 'accounting.view', label: 'Journal entries, ledgers, books and financial statements', roles: [M, T, C],
-      items: ['journal_entries', 'ledger', 'pnl', 'balance_sheet', 'trial_balance', 'cash_book', 'day_book', 'receipts_payments', 'income_expenditure'] },
+      items: ['journal_entries', 'ledger', 'pnl', 'balance_sheet', 'trial_balance', 'cash_book', 'day_book', 'receipts_payments', 'income_expenditure', 'system_ledger'] },
     { code: 'accounting.post', label: 'Create and edit journal entries, chart of accounts, business partners', roles: [M, T], items: ['journal_entries_create', 'chart_of_accounts', 'business_partners'], requires: ['accounting.view'] },
     { code: 'accounting.close', label: 'Close and reopen financial years', roles: [M, T], items: ['fy_closure'], requires: ['accounting.view'] },
   ] },

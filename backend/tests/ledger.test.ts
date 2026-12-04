@@ -224,6 +224,17 @@ describe('Integrata Ledger: switching over', () => {
     expect((await as(s.treasurer).get(`${API}/ledger`).expect(200)).body.data).toMatchObject({ waiting: 0, failing: 0, syncError: null });
   });
 
+  it("the treasurer sees where the books are kept: Administration → Integrata Ledger, read-only", async () => {
+    const me = (await as(s.treasurer).get(`${API}/system/permissions`).expect(200)).body.data;
+    expect(me.menuItems.system_ledger).toBe('accounting.view');
+    expect(me.permissions).toContain('accounting.view');
+    const st = (await as(s.treasurer).get(`${API}/ledger`).expect(200)).body.data;
+    expect(st).toMatchObject({ status: 'CONNECTED', books: 'LEDGER', waiting: expect.any(Number), failing: expect.any(Number) });
+    expect(st.connectedAt).toBeTruthy();
+    expect(JSON.stringify(st)).not.toMatch(/lg_|posting_key|migration_key/);
+    await as(s.treasurer).post(`${API}/ledger/associations/${s.associationId}/resend`, {}).expect(403);
+  });
+
   it('the operator can send everything again; only a connected association can', async () => {
     calls.length = 0;
     const r = await as(operator).post(`${API}/ledger/associations/${s.associationId}/resend`, {});
