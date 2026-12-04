@@ -34,21 +34,31 @@ jobs:
       - run: npx prisma generate
       - name: Typecheck
         run: npm run typecheck
-      # The database is made from schema.prisma: the migration history does not replay on an empty database yet
-      # (see the next step), and the live database was baselined by start.sh.
-      - name: Test database from the schema
-        run: npx prisma db push --skip-generate --accept-data-loss
+      # The test database is built by the real migrations, as a new installation would be.
+      - name: Test database from the migrations
+        run: npx prisma migrate deploy
       - name: API tests
         run: npm test
       - name: Build
         run: npm run build
       - name: Security audit (high and critical)
         run: npx integrata-audit
-      - name: Migrations replay on an empty database (known issue, reported only)
-        continue-on-error: true
+      - name: Migrations match schema.prisma
         run: |
-          psql postgresql://vendor:vendor@localhost:5433/postgres -c "create database replay_check"
-          DATABASE_URL=postgresql://vendor:vendor@localhost:5433/replay_check npx prisma migrate deploy
+          psql postgresql://vendor:vendor@localhost:5433/postgres -c "create database shadow_check"
+          node scripts/check-migrations.js postgresql://vendor:vendor@localhost:5433/shadow_check
+      # The live database was made before the baseline: start-up must record the baseline without running it, and
+      # carry on past the old history it still lists.
+      - name: Start-up on a database made before the baseline
+        env:
+          DATABASE_URL: postgresql://vendor:vendor@localhost:5433/before_baseline
+        run: |
+          psql postgresql://vendor:vendor@localhost:5433/postgres -c "create database before_baseline"
+          npx prisma db push --skip-generate
+          node scripts/migrate-start.js
+          psql "$DATABASE_URL" -c "insert into _prisma_migrations (id, checksum, migration_name, finished_at, started_at, applied_steps_count) values (gen_random_uuid()::text, 'x', '20260723000004_journal_entries', now(), now(), 1)"
+          node scripts/migrate-start.js
+          test "$(psql "$DATABASE_URL" -Atc "select count(*) from _prisma_migrations where migration_name = '20261204000000_baseline'")" = "1"
 
   frontend:
     runs-on: ubuntu-latest
