@@ -1,7 +1,7 @@
 // The app's outer behaviour that web and mobile clients rely on: health, error bodies, security headers, sign-in needed.
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
-import { API, app } from './helpers';
+import { describe, expect, it, vi } from 'vitest';
+import { API, app, society } from './helpers';
 
 describe('platform', () => {
   it('answers the health check without signing in', async () => {
@@ -61,5 +61,26 @@ describe('Integrata Standard set-up', () => {
   it('a body that is not valid JSON is a 400, not a 500', async () => {
     const r = await request(app).post(`${API}/auth/otp/request`).set('Content-Type', 'application/json').send('{"phone":').expect(400);
     expect(r.body.error).toBe('The request could not be read.');
+  });
+});
+
+describe('platform owner alert', () => {
+  it('emails PLATFORM_ALERT_EMAILS when an association registers, without holding up the sign-up', async () => {
+    const { default: logger } = await import('../src/utils/logger');
+    const seen = vi.spyOn(logger, 'info');
+    process.env.PLATFORM_ALERT_EMAILS = 'owner@integratatech.test';
+    try {
+      const s = await society('Lake View Residency');
+      await vi.waitFor(() => expect(seen.mock.calls.some(([m]) => String(m).includes('to owner@integratatech.test: New SmartAppt Gold sign-up: Lake View Residency'))).toBe(true));
+      const call = seen.mock.calls.find(([m]) => String(m).includes('New SmartAppt Gold sign-up'))!;
+      const text = (call[1] as { text: string }).text;
+      expect(text).toContain('Asha Manager (');
+      expect(text).toContain('Where: Chennai, Tamil Nadu');
+      expect(text).toContain('Plan: Free trial, trial until');
+      expect(s.manager.association_id).toBeTruthy();
+    } finally {
+      delete process.env.PLATFORM_ALERT_EMAILS;
+      seen.mockRestore();
+    }
   });
 });

@@ -59,6 +59,9 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
   Never add `requireRoles` or a role list to a route. `tests/access/parity.test.ts` checks every route against
   `tests/fixtures/access-before.json`; a new route is added there on purpose. `menu_group_config` is read only to
   create roles; drop it in a later schema change.
+- New association sign-ups email the platform owner (`PLATFORM_ALERT_EMAILS`, comma-separated) with the kit's
+  `newTenantAlert` — `alertPlatformOwner` in `modules/associations/associations.service.ts`, sent by `sendTextEmail`
+  (SendGrid; logged instead while `SENDGRID_API_KEY` is not set). Same alert as VendorGate and Quayly.
 - Uploads of spreadsheets in the browser: one reader, `frontend/src/lib/spreadsheet.ts` (`readSheetRows`,
   `rowsAsObjects`; .xlsx through exceljs, .csv).
 - Journal entries: every posting and edit checks that its accounts and business partners belong to the association
