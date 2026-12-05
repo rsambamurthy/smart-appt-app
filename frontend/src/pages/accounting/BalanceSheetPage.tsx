@@ -1,4 +1,5 @@
 import { useState, useRef, CSSProperties } from 'react';
+import FiguresFrom from '../../components/ledger/FiguresFrom';
 import Layout from '../../components/organisms/Layout';
 import PageSubHeader from '../../components/molecules/PageSubHeader';
 import { useGetBalanceSheetQuery, BsRow } from '../../store/api/accountingApi';
@@ -153,6 +154,8 @@ export default function BalanceSheetPage() {
       <PageSubHeader crumbs={[{ label: 'Accounting' }, { label: 'Balance Sheet' }]} />
 
       <div style={{ padding: '1.25rem 1.5rem 3rem', maxWidth: 780 }}>
+
+        <FiguresFrom books={bs?.books} booksNotice={bs?.booksNotice} />
 
         {/* Filter bar */}
         <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '14px 18px', marginBottom: 20 }}>

@@ -92,6 +92,9 @@ export interface PnLRow {
 }
 
 export interface PnLResult {
+  /** Where the figures came from (Integrata Ledger after switching over) and any notice about them. */
+  books?: 'GOLD' | 'LEDGER';
+  booksNotice?: string | null;
   period:       { from: string; to: string };
   income:       PnLRow[];
   expense:      PnLRow[];
@@ -117,6 +120,9 @@ export interface BsRow {
 }
 
 export interface BalanceSheetResult {
+  /** Where the figures came from (Integrata Ledger after switching over) and any notice about them. */
+  books?: 'GOLD' | 'LEDGER';
+  booksNotice?: string | null;
   asOf:                    string;
   assets:                  BsRow[];
   liabilities:             BsRow[];
@@ -143,6 +149,9 @@ export interface TrialBalanceRow {
 }
 
 export interface TrialBalanceResult {
+  /** Where the figures came from (Integrata Ledger after switching over) and any notice about them. */
+  books?: 'GOLD' | 'LEDGER';
+  booksNotice?: string | null;
   asOf:               string;
   from:               string | null;
   accounts:           TrialBalanceRow[];
@@ -223,6 +232,9 @@ export interface IEGroup {
 }
 
 export interface IEPeriod {
+  /** Where the figures came from (Integrata Ledger after switching over) and any notice about them. */
+  books?: 'GOLD' | 'LEDGER';
+  booksNotice?: string | null;
   period:            { from: string; to: string };
   income:            IERow[];
   expenditure:       IERow[];

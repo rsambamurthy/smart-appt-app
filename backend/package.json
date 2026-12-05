@@ -20,7 +20,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.600.0",
     "@aws-sdk/s3-request-presigner": "^3.600.0",
-    "@integrata/api-kit": "https://codeload.github.com/rsambamurthy/integrata-platform/tar.gz/02066a59f224384d46e0b999c46db2f00de9950a",
+    "@integrata/api-kit": "https://codeload.github.com/rsambamurthy/integrata-platform/tar.gz/cea278b351cd8aa3e9183be8b43eeb9b53a6f41a",
     "@integrata/server-kit": "https://codeload.github.com/rsambamurthy/integrata-platform/tar.gz/da310a8b6b2977cc3bff4772d926f2c04ac1e469",
     "@prisma/client": "^5.22.0",
     "@sendgrid/mail": "^8.1.3",

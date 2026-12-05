@@ -1,4 +1,5 @@
 import { useState, useRef, Fragment, CSSProperties } from 'react';
+import FiguresFrom from '../../components/ledger/FiguresFrom';
 import Layout from '../../components/organisms/Layout';
 import PageSubHeader from '../../components/molecules/PageSubHeader';
 import { useGetIncomeExpenditureQuery, IEGroup, IEPeriod } from '../../store/api/accountingApi';
@@ -147,6 +148,8 @@ export default function IncomeExpenditurePage() {
       <PageSubHeader crumbs={[{ label: 'Accounting' }, { label: 'Income & Expenditure' }]} />
 
       <div style={{ padding: '1.25rem 1.5rem 3rem', maxWidth: 1100 }}>
+
+        <FiguresFrom books={ie?.books} booksNotice={ie?.booksNotice} />
 
         <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '14px 18px', marginBottom: 20 }}>
           <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
