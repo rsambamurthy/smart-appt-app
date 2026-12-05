@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import FiguresFrom from '../../components/ledger/FiguresFrom';
 import Layout from '../../components/organisms/Layout';
 import PageSubHeader from '../../components/molecules/PageSubHeader';
 import Autocomplete, { type AutocompleteOption } from '../../components/molecules/Autocomplete';
@@ -308,6 +309,8 @@ export default function LedgerPage() {
       <PageSubHeader crumbs={[{ label: 'Accounting' }, { label: 'Ledger' }]} />
 
       <div style={{ padding: '1.25rem 1.5rem 3rem', maxWidth: 1040 }}>
+
+        {(() => { const src = ledger ?? subLedger ?? allData; return <FiguresFrom books={src?.books} booksNotice={src?.booksNotice} />; })()}
 
         {/* ── Filter bar ── */}
         <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '14px 18px', marginBottom: 20 }}>

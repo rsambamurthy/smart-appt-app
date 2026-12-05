@@ -65,6 +65,21 @@ describe('accounting', () => {
     const bs = (await as(o.treasurer).get(`${API}/accounting/journal/balance-sheet?asOf=2027-03-31`).expect(200)).body.data;
     expect(bs.assets.find((a: any) => a.code === '1001').amount).toBe(100);
     expect(bs.netSurplus).toBe(100);
+
+    // The reports with line detail read the same posted entries.
+    const fy = 'from=2026-04-01&to=2027-03-31';
+    const ledger = (await as(o.treasurer).get(`${API}/accounting/journal/ledger?account_id=${cash.id}&${fy}`).expect(200)).body.data;
+    expect(ledger.rows.map((r: any) => [r.narration, r.debit])).toEqual([['Counted', 100]]);
+    expect(ledger).toMatchObject({ closingBalance: 100, books: 'GOLD' });
+    const cb = (await as(o.treasurer).get(`${API}/accounting/journal/cash-book?kind=CASH&${fy}`).expect(200)).body.data;
+    expect(cb).toMatchObject({ openingBalance: 0, totalReceipts: 100, closingBalance: 100, books: 'GOLD' });
+    expect(cb.rows[0].particulars).toBe(income.name);
+    const db = (await as(o.treasurer).get(`${API}/accounting/journal/day-book?${fy}`).expect(200)).body.data;
+    expect(db).toMatchObject({ entryCount: 1, grandTotal: 100 });
+    const rp = (await as(o.treasurer).get(`${API}/accounting/journal/receipts-payments?${fy}`).expect(200)).body.data;
+    expect(rp).toMatchObject({ totalReceipts: 100, isReconciled: true, receipts: [expect.objectContaining({ code: '3001', amount: 100 })] });
+    const later = (await as(o.treasurer).get(`${API}/accounting/journal/ledger?account_id=${cash.id}&from=2027-04-01&to=2028-03-31`).expect(200)).body.data;
+    expect(later).toMatchObject({ openingBalance: 100, closingBalance: 107 });
   });
 
   it("cannot post to another association's account", async () => {

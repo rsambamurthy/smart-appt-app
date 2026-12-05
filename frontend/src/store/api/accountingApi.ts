@@ -186,6 +186,9 @@ export interface DayBookEntry {
 }
 
 export interface DayBookResult {
+  /** Where the figures came from (Integrata Ledger after switching over) and any notice about them. */
+  books?: 'GOLD' | 'LEDGER';
+  booksNotice?: string | null;
   period:     { from: string; to: string };
   days:       { date: string; entries: DayBookEntry[]; totalDebit: number }[];
   entryCount: number;
@@ -207,6 +210,9 @@ export interface CashBookRow {
 }
 
 export interface CashBookResult {
+  /** Where the figures came from (Integrata Ledger after switching over) and any notice about them. */
+  books?: 'GOLD' | 'LEDGER';
+  booksNotice?: string | null;
   account:        { id: string; code: string; name: string };
   kind:           'CASH' | 'BANK';
   period:         { from: string; to: string };
@@ -277,6 +283,9 @@ export interface RPRow {
 }
 
 export interface ReceiptsPaymentsResult {
+  /** Where the figures came from (Integrata Ledger after switching over) and any notice about them. */
+  books?: 'GOLD' | 'LEDGER';
+  booksNotice?: string | null;
   period:                { from: string; to: string };
   cashAccounts:          { code: string; name: string }[];
   openingBalances:       RPBalance[];
@@ -295,6 +304,9 @@ export interface ReceiptsPaymentsResult {
 }
 
 export interface LedgerResult {
+  /** Where the figures came from (Integrata Ledger after switching over) and any notice about them. */
+  books?: 'GOLD' | 'LEDGER';
+  booksNotice?: string | null;
   account:        { id: string; code: string; name: string; type: string; sub_type: string | null };
   isDebitNormal:  boolean;
   baseOB:         number;
@@ -312,6 +324,9 @@ export interface SubLedgerBP {
 }
 
 export interface SubLedgerResult {
+  /** Where the figures came from (Integrata Ledger after switching over) and any notice about them. */
+  books?: 'GOLD' | 'LEDGER';
+  booksNotice?: string | null;
   account:       { id: string; code: string; name: string; type: string; sub_type: string | null };
   isDebitNormal: boolean;
   bps:           SubLedgerBP[];
@@ -689,7 +704,7 @@ const accountingApi = baseApi.injectEndpoints({
       },
       providesTags: ['Journal'],
     }),
-    getAllLedger: builder.query<{ data: LedgerResult[] }, { from?: string; to?: string }>({
+    getAllLedger: builder.query<{ data: LedgerResult[]; books?: 'GOLD' | 'LEDGER'; booksNotice?: string | null }, { from?: string; to?: string }>({
       query: ({ from, to }) => {
         const q = new URLSearchParams();
         if (from) q.set('from', from);

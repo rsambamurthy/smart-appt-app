@@ -88,8 +88,13 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
     `accountTotals` (journal.service.ts; posted entries within the dates only). For a connected association the
     totals come from Ledger (`ledgerTotals` → `GET /reports/account-totals`) on Gold's chart; if Ledger can't be
     reached Gold's copy is shown with a notice. Responses carry `books` / `booksNotice`; screens show them with
-    `FiguresFrom`. Ledgers, day book, cash book, receipts and payments and the balance-sheet schedules still read
-    Gold's copy.
+    `FiguresFrom`.
+  - **Every other report from Ledger:** ledgers (one, all, sub-ledger), day book, cash / bank book, receipts and
+    payments and the balance-sheet schedules read posted entries through one `postedEntries`
+    (`modules/accounting/books.service.ts`): Gold's journal, or for a connected association Ledger's
+    (`ledgerVouchers` → `GET /reports/vouchers`), with accounts and partners put back on Gold's records by code and
+    reference. Typed-in opening balances (account / partner records) are still Gold's. Never query journal lines
+    directly for a report — go through `postedEntries` or `accountTotals`.
   - What staff see (anyone with `accounting.view`): `BooksBanner` above every `/accounting` screen ("Books: Integrata
     Ledger", entries on the way; wording in `frontend/src/lib/books.ts`) and Administration → Integrata Ledger
     (`/admin/ledger`, menu item `system_ledger`, the same `LedgerCard` read-only). Nothing shows without a Ledger link. Typed-in openings are listed, not sent. Control accounts go to Ledger as CONTROL (1004 dues, 2004 vendors'

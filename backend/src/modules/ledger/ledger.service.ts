@@ -371,18 +371,33 @@ export async function compareConnected() {
  * balance sheet from them on Gold's own chart). `connected: false` → Gold's journal is the books. If Ledger can't be
  * reached the caller falls back to Gold's copy and shows `notice`; entries still on their way are mentioned too.
  */
-export async function ledgerTotals(associationId: string, from: string | null, to: string):
-  Promise<{ connected: false } | { connected: true; totals: Map<string, { debit: number; credit: number }> | null; notice: string | null }> {
+export async function ledgerTotals(associationId: string, from: string | null, to: string) {
+  const r = await readFromLedger(associationId, (lg) => lg.reports.accountTotals({ from: from ?? undefined, to }));
+  if (!r.connected) return r;
+  return { ...r, totals: r.data ? new Map(r.data.rows.map((x) => [x.code, { debit: Number(x.debit.amount), credit: Number(x.credit.amount) }])) : null };
+}
+
+/** Posted vouchers with all their lines from Ledger (`books.service` `postedEntries`), on the same terms. */
+export function ledgerVouchers(associationId: string, q: { from?: string; to?: string; accounts?: string[] }) {
+  return readFromLedger(associationId, (lg) => lg.reports.vouchers({ ...q, partyKind: 'bp' }));
+}
+
+/**
+ * Read a report from Ledger for a connected association. `connected: false` → Gold's journal is the books. `data:
+ * null` → Ledger couldn't be reached and the caller shows Gold's copy with `notice`; entries still on their way are
+ * mentioned too.
+ */
+async function readFromLedger<T>(associationId: string, read: (lg: Client) => Promise<T>):
+  Promise<{ connected: false } | { connected: true; data: T | null; notice: string | null }> {
   const l = await prisma.ledgerLink.findUnique({ where: { association_id: associationId } });
   if (!l || l.status !== 'CONNECTED') return { connected: false };
   const waiting = await prisma.ledgerOutbox.count({ where: { association_id: associationId } });
   try {
-    const r = await clientFor(l, 'posting').reports.accountTotals({ from: from ?? undefined, to });
-    const totals = new Map(r.rows.map((x) => [x.code, { debit: Number(x.debit.amount), credit: Number(x.credit.amount) }]));
-    return { connected: true, totals, notice: waiting ? `${waiting} ${waiting === 1 ? 'entry is' : 'entries are'} still on the way to Integrata Ledger; these figures include ${waiting === 1 ? 'it' : 'them'} within a minute.` : null };
+    const data = await read(clientFor(l, 'posting'));
+    return { connected: true, data, notice: waiting ? `${waiting} ${waiting === 1 ? 'entry is' : 'entries are'} still on the way to Integrata Ledger; these figures include ${waiting === 1 ? 'it' : 'them'} within a minute.` : null };
   } catch (e) {
-    logger.warn('ledger: report figures not read, Gold\'s copy shown', { associationId, error: errorText(e) });
-    return { connected: true, totals: null, notice: 'Integrata Ledger could not be reached, so these figures come from Gold\'s copy of the books (the two are compared every night).' };
+    logger.warn('ledger: report not read, Gold\'s copy shown', { associationId, error: errorText(e) });
+    return { connected: true, data: null, notice: 'Integrata Ledger could not be reached, so these figures come from Gold\'s copy of the books (the two are compared every night).' };
   }
 }
 

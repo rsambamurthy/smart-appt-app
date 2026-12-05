@@ -8,6 +8,7 @@ import { notificationService } from '../../services/notification.service';
 import { fyClosureService, getFinancialYear } from './fy-closure.service';
 import { accountingService } from './accounting.service';
 import { ledgerTotals } from '../ledger/ledger.service';
+import { linesOf, postedEntries, type BookEntry } from './books.service';
 
 // Account types whose normal balance is DEBIT (DR increases balance)
 const DEBIT_NORMAL = new Set<string>(['ASSET', 'EXPENSE']);
@@ -1048,8 +1049,23 @@ class JournalService {
       where: { id: accountId, association_id: associationId },
     });
     if (!account) throw new NotFoundError('Account not found.');
+    const b = await postedEntries(associationId, { to: query.to ? new Date(query.to) : null, accountIds: [accountId] });
+    return { data: { ...(await this.ledgerOf(associationId, account, b.entries, query)), books: b.books, booksNotice: b.booksNotice } };
+  }
 
+  /**
+   * One account's ledger from posted entries (books.service): the typed opening balances as "brought forward", then
+   * the lines before `from` as the period's opening, then each line in the period with a running balance.
+   */
+  private async ledgerOf(
+    associationId: string,
+    account: { id: string; code: string; name: string; type: AccountType; sub_type: string | null; opening_balance: Prisma.Decimal | null; opening_balance_type: string | null; is_control_account: boolean; bp_type_id: string | null },
+    entries: BookEntry[],
+    query: { from?: string; to?: string },
+    bpById?: Map<string, { id: string; name: string; code: string }>,
+  ) {
     const isDebitNormal = DEBIT_NORMAL.has(account.type);
+    const signed = (dr: number, cr: number) => (isDebitNormal ? dr - cr : cr - dr);
 
     // ── Base Opening Balance ──────────────────────────────────────────────────
     // 1. Account-level OB (set via Chart of Accounts)
@@ -1057,8 +1073,7 @@ class JournalService {
     if (account.opening_balance != null) {
       const amt   = Number(account.opening_balance);
       const isDR  = account.opening_balance_type === 'DEBIT';
-      // For debit-normal accounts: DR adds to balance, CR subtracts
-      accountOB = isDebitNormal ? (isDR ? amt : -amt) : (isDR ? -amt : amt);
+      accountOB = isDR ? signed(amt, 0) : signed(0, amt);
     }
 
     // 2. Business Partner OBs for control accounts (set via BP bulk uploads)
@@ -1071,8 +1086,7 @@ class JournalService {
       for (const bp of bps) {
         if (bp.opening_balance != null) {
           const amt  = Number(bp.opening_balance);
-          const isDR = bp.opening_balance_type === 'DEBIT';
-          bpOB += isDebitNormal ? (isDR ? amt : -amt) : (isDR ? -amt : amt);
+          bpOB += bp.opening_balance_type === 'DEBIT' ? signed(amt, 0) : signed(0, amt);
         }
       }
     }
@@ -1080,85 +1094,45 @@ class JournalService {
     // baseOB = account OB + BP OBs — the permanent starting point before any journal entries
     const baseOB = accountOB + bpOB;
 
-    // ── Journal-based opening balance (lines BEFORE 'from' date) ─────────────
-    let journalOB = 0;
-    if (query.from) {
-      const before = await prisma.journalLine.findMany({
-        where: {
-          account_id:    accountId,
-          journal_entry: {
-            association_id: associationId,
-            status:         JournalStatus.POSTED,
-            entry_date:     { lt: new Date(query.from) },
-          },
-        },
-        select: { debit: true, credit: true },
-      });
-      const dr = before.reduce((s, l) => s + Number(l.debit),  0);
-      const cr = before.reduce((s, l) => s + Number(l.credit), 0);
-      journalOB = isDebitNormal ? dr - cr : cr - dr;
-    }
+    const from = query.from ? new Date(query.from) : null;
+    const lines = linesOf(entries, account.id);
+    const before = from ? lines.filter((l) => l.entry.entry_date < from) : [];
+    const inPeriod = from ? lines.filter((l) => l.entry.entry_date >= from) : lines;
 
     // openingBalance shown in period view = baseOB + journal lines before 'from'
-    const openingBalance = baseOB + journalOB;
+    const openingBalance = baseOB + before.reduce((s, l) => s + signed(l.debit, l.credit), 0);
 
-    // ── Lines within the range ────────────────────────────────────────────────
-    const lines = await prisma.journalLine.findMany({
-      where: {
-        account_id: accountId,
-        journal_entry: {
-          association_id: associationId,
-          status:         JournalStatus.POSTED,
-          ...(query.from || query.to ? {
-            entry_date: {
-              ...(query.from ? { gte: new Date(query.from) } : {}),
-              ...(query.to   ? { lte: new Date(query.to)   } : {}),
-            },
-          } : {}),
-        },
-      },
-      include: {
-        journal_entry: {
-          select: { id: true, entry_date: true, narration: true, reference_type: true, reference_code: true, voucher_type: true, source: true },
-        },
-        business_partner: { select: { id: true, name: true, code: true } },
-      },
-      orderBy: [
-        { journal_entry: { entry_date: 'asc' } },
-        { journal_entry: { created_at: 'asc' } },
-      ],
-    });
+    const bpIds = [...new Set(inPeriod.map((l) => l.business_partner_id).filter((x): x is string => !!x))];
+    const bps = bpById ?? new Map((await prisma.businessPartner.findMany({
+      where: { id: { in: bpIds }, association_id: associationId }, select: { id: true, name: true, code: true },
+    })).map((p) => [p.id, p]));
 
     // Running balance starts from openingBalance (includes baseOB)
     let balance = openingBalance;
-    const rows = lines.map(l => {
-      const dr = Number(l.debit);
-      const cr = Number(l.credit);
-      balance += isDebitNormal ? dr - cr : cr - dr;
+    const rows = inPeriod.map(l => {
+      balance += signed(l.debit, l.credit);
       return {
         id:               l.id,
-        entry_date:       l.journal_entry.entry_date,
-        narration:        l.journal_entry.narration,
-        reference_code:   l.journal_entry.reference_code,
-        reference_type:   l.journal_entry.reference_type,
-        voucher_type:     l.journal_entry.voucher_type,
-        source:           l.journal_entry.source,
-        business_partner: l.business_partner ?? null,
-        debit:            dr,
-        credit:           cr,
+        entry_date:       l.entry.entry_date,
+        narration:        l.entry.narration,
+        reference_code:   l.entry.reference_code,
+        reference_type:   l.entry.reference_type,
+        voucher_type:     l.entry.voucher_type,
+        source:           l.entry.source,
+        business_partner: (l.business_partner_id && bps.get(l.business_partner_id)) || null,
+        debit:            l.debit,
+        credit:           l.credit,
         balance,
       };
     });
 
     return {
-      data: {
-        account:        { id: account.id, code: account.code, name: account.name, type: account.type, sub_type: account.sub_type },
-        isDebitNormal,
-        baseOB,          // account OB + BP OBs — always show as "brought forward"
-        openingBalance,  // baseOB + journal lines before 'from' (period view)
-        closingBalance:  balance,
-        rows,
-      },
+      account:        { id: account.id, code: account.code, name: account.name, type: account.type, sub_type: account.sub_type },
+      isDebitNormal,
+      baseOB,          // account OB + BP OBs — always show as "brought forward"
+      openingBalance,  // baseOB + journal lines before 'from' (period view)
+      closingBalance:  balance,
+      rows,
     };
   }
 
@@ -1225,17 +1199,19 @@ class JournalService {
   }
 
   // ── LEDGER ALL: every non-group account ─────────────────────────────────────
+  // One read of the books for all of them.
   async getLedgerAll(associationId: string, query: { from?: string; to?: string }) {
     const accounts = await prisma.account.findMany({
       where: { association_id: associationId, is_group: false, is_active: true },
       orderBy: [{ type: 'asc' }, { code: 'asc' }],
     });
+    const b = await postedEntries(associationId, { to: query.to ? new Date(query.to) : null });
+    const bpById = new Map((await prisma.businessPartner.findMany({
+      where: { association_id: associationId }, select: { id: true, name: true, code: true },
+    })).map((p) => [p.id, p]));
     const results = [];
-    for (const account of accounts) {
-      const ledger = await this.getLedger(associationId, account.id, query);
-      results.push(ledger.data);
-    }
-    return { data: results };
+    for (const account of accounts) results.push(await this.ledgerOf(associationId, account, b.entries, query, bpById));
+    return { data: results, books: b.books, booksNotice: b.booksNotice };
   }
 
   // ── SUB-LEDGER: control account broken down by Business Partner ──────────────
@@ -1249,6 +1225,10 @@ class JournalService {
     }
 
     const isDebitNormal = DEBIT_NORMAL.has(account.type);
+    const signed = (dr: number, cr: number) => (isDebitNormal ? dr - cr : cr - dr);
+
+    const b = await postedEntries(associationId, { accountIds: [accountId] });
+    const lines = linesOf(b.entries, accountId);
 
     // Source 1: BPs of the linked bp_type (for opening balance support)
     const bpMap = new Map<string, { id: string; name: string; code: string; opening_balance: any; opening_balance_type: string | null }>();
@@ -1261,105 +1241,49 @@ class JournalService {
       typeBPs.forEach(bp => bpMap.set(bp.id, bp));
     }
 
-    // Source 2: BPs that appear in journal lines for this account (for actual activity)
-    const lineBPRecords = await prisma.journalLine.findMany({
-      where: {
-        account_id: accountId,
-        business_partner_id: { not: null },
-        journal_entry: { association_id: associationId, status: JournalStatus.POSTED },
-      },
-      select: { business_partner_id: true },
-      distinct: ['business_partner_id'],
-    });
-    const unseenIds = lineBPRecords
-      .map(l => l.business_partner_id!)
-      .filter(id => !bpMap.has(id));
+    // Source 2: BPs that appear in posted lines for this account (for actual activity)
+    const unseenIds = [...new Set(lines.map(l => l.business_partner_id).filter((id): id is string => !!id && !bpMap.has(id)))];
     if (unseenIds.length > 0) {
       const extraBPs = await prisma.businessPartner.findMany({
-        where: { id: { in: unseenIds } },
+        where: { id: { in: unseenIds }, association_id: associationId },
         select: { id: true, name: true, code: true, opening_balance: true, opening_balance_type: true },
       });
       extraBPs.forEach(bp => bpMap.set(bp.id, bp));
     }
 
     const bps = Array.from(bpMap.values()).sort((a, b) => a.code.localeCompare(b.code));
+    const from = query.from ? new Date(query.from) : null;
+    const to   = query.to   ? new Date(query.to)   : null;
 
-    const bpLedgers = await Promise.all(bps.map(async (bp) => {
+    const bpLedgers = bps.map((bp) => {
       // BP-level opening balance (from bulk upload)
       let baseOB = 0;
       if (bp.opening_balance != null) {
-        const amt  = Number(bp.opening_balance);
-        const isDR = bp.opening_balance_type === 'DEBIT';
-        baseOB = isDebitNormal ? (isDR ? amt : -amt) : (isDR ? -amt : amt);
+        const amt = Number(bp.opening_balance);
+        baseOB = bp.opening_balance_type === 'DEBIT' ? signed(amt, 0) : signed(0, amt);
       }
-
-      // Journal lines before 'from' date (for period opening balance)
-      let journalOB = 0;
-      if (query.from) {
-        const before = await prisma.journalLine.findMany({
-          where: {
-            account_id: accountId,
-            business_partner_id: bp.id,
-            journal_entry: {
-              association_id: associationId,
-              status:         JournalStatus.POSTED,
-              entry_date:     { lt: new Date(query.from) },
-            },
-          },
-          select: { debit: true, credit: true },
-        });
-        const dr = before.reduce((s, l) => s + Number(l.debit),  0);
-        const cr = before.reduce((s, l) => s + Number(l.credit), 0);
-        journalOB = isDebitNormal ? dr - cr : cr - dr;
-      }
-
-      const openingBalance = baseOB + journalOB;
-
-      // Lines within range for this BP
-      const lines = await prisma.journalLine.findMany({
-        where: {
-          account_id: accountId,
-          business_partner_id: bp.id,
-          journal_entry: {
-            association_id: associationId,
-            status:         JournalStatus.POSTED,
-            ...(query.from || query.to ? {
-              entry_date: {
-                ...(query.from ? { gte: new Date(query.from) } : {}),
-                ...(query.to   ? { lte: new Date(query.to)   } : {}),
-              },
-            } : {}),
-          },
-        },
-        include: {
-          journal_entry: {
-            select: { id: true, entry_date: true, narration: true, reference_type: true, reference_code: true, voucher_type: true, source: true },
-          },
-        },
-        orderBy: [
-          { journal_entry: { entry_date: 'asc' } },
-          { journal_entry: { created_at: 'asc' } },
-        ],
-      });
+      const mine = lines.filter((l) => l.business_partner_id === bp.id);
+      // Lines before 'from' make the period's opening balance.
+      const openingBalance = baseOB + (from ? mine.filter((l) => l.entry.entry_date < from).reduce((s, l) => s + signed(l.debit, l.credit), 0) : 0);
 
       let balance = openingBalance;
-      const rows = lines.map(l => {
-        const dr = Number(l.debit);
-        const cr = Number(l.credit);
-        balance += isDebitNormal ? dr - cr : cr - dr;
-        return {
-          id:             l.id,
-          entry_date:     l.journal_entry.entry_date,
-          narration:      l.journal_entry.narration,
-          reference_code: l.journal_entry.reference_code,
-          reference_type: l.journal_entry.reference_type,
-          voucher_type:   l.journal_entry.voucher_type,
-          source:         l.journal_entry.source,
-          debit:  dr,
-          credit: cr,
-          balance,
-        };
-      });
+      const rows = mine
+        .filter((l) => (!from || l.entry.entry_date >= from) && (!to || l.entry.entry_date <= to))
+        .map(l => {
+          balance += signed(l.debit, l.credit);
+          return {
+            id:             l.id,
+            entry_date:     l.entry.entry_date,
+            narration:      l.entry.narration,
+            reference_code: l.entry.reference_code,
+            reference_type: l.entry.reference_type,
+            voucher_type:   l.entry.voucher_type,
+            source:         l.entry.source,
+            debit:  l.debit,
+            credit: l.credit,
+            balance,
+          };
+        });
 
       return {
         bp: { id: bp.id, name: bp.name, code: bp.code },
@@ -1368,13 +1292,15 @@ class JournalService {
         closingBalance: balance,
         rows,
       };
-    }));
+    });
 
     return {
       data: {
         account: { id: account.id, code: account.code, name: account.name, type: account.type, sub_type: account.sub_type },
         isDebitNormal,
         bps: bpLedgers,
+        books: b.books,
+        booksNotice: b.booksNotice,
       },
     };
   }
@@ -1457,6 +1383,7 @@ class JournalService {
       total:   number;
       rows:    { code: string; name: string; amount: number }[];
     }[] = [];
+    let schedulesBooks: { books: 'GOLD' | 'LEDGER'; booksNotice: string | null } | null = null;
 
     if (query.schedules) {
       const controls = await prisma.account.findMany({
@@ -1465,23 +1392,20 @@ class JournalService {
         orderBy: { code: 'asc' },
       });
 
+      const posted = await postedEntries(associationId, { to: asOfDate, accountIds: controls.map((c) => c.id) });
+      schedulesBooks = { books: posted.books, booksNotice: posted.booksNotice };
       schedules = await Promise.all(controls.map(async ctl => {
-        const lines = await prisma.journalLine.groupBy({
-          by: ['business_partner_id'],
-          where: {
-            account_id:    ctl.id,
-            journal_entry: {
-              association_id: associationId,
-              status:         JournalStatus.POSTED,
-              entry_date:     { lte: asOfDate },
-            },
-          },
-          _sum: { debit: true, credit: true },
-        });
-
+        // Each partner's posted total on this control account, up to the date.
+        const sums = new Map<string | null, { debit: number; credit: number }>();
+        for (const l of linesOf(posted.entries, ctl.id)) {
+          const t = sums.get(l.business_partner_id) ?? { debit: 0, credit: 0 };
+          t.debit += l.debit; t.credit += l.credit;
+          sums.set(l.business_partner_id, t);
+        }
+        const lines = [...sums].map(([business_partner_id, t]) => ({ business_partner_id, _sum: t }));
         const bpIds = lines.map(l => l.business_partner_id).filter((x): x is string => !!x);
         const bps   = await prisma.businessPartner.findMany({
-          where:  { id: { in: bpIds } },
+          where:  { id: { in: bpIds }, association_id: associationId },
           select: { id: true, code: true, name: true },
         });
         const bpById = new Map(bps.map(b => [b.id, b]));
@@ -1523,8 +1447,9 @@ class JournalService {
         totalLiabilitiesAndEquity,
         previous,
         schedules,
+        // The schedules come from the same books as the statement; a notice from either is shown.
         books,
-        booksNotice,
+        booksNotice: booksNotice ?? schedulesBooks?.booksNotice ?? null,
       },
     };
   }
@@ -1618,23 +1543,11 @@ class JournalService {
   // Every posted entry in a date range, in voucher order, with its lines.
   // The treasurer's daily view of what was recorded.
   async getDayBook(associationId: string, query: { from: string; to: string }) {
-    const entries = await prisma.journalEntry.findMany({
-      where: {
-        association_id: associationId,
-        status:         JournalStatus.POSTED,
-        entry_date:     { gte: new Date(query.from), lte: new Date(query.to) },
-      },
-      select: {
-        ...ENTRY_FIELDS,
-        lines: {
-          include: {
-            account:          { select: { id: true, code: true, name: true } },
-            business_partner: { select: { id: true, code: true, name: true } },
-          },
-        },
-      },
-      orderBy: [{ entry_date: 'asc' }, { reference_code: 'asc' }],
-    });
+    const b = await postedEntries(associationId, { from: new Date(query.from), to: new Date(query.to) });
+    const entries = [...b.entries].sort((x, y) => x.entry_date.getTime() - y.entry_date.getTime() || x.reference_code.localeCompare(y.reference_code));
+    const accounts = new Map((await prisma.account.findMany({ where: { association_id: associationId }, select: { id: true, code: true, name: true } })).map((a) => [a.id, a]));
+    const bpIds = [...new Set(entries.flatMap((e) => e.lines.map((l) => l.business_partner_id)).filter((x): x is string => !!x))];
+    const bps = new Map((await prisma.businessPartner.findMany({ where: { id: { in: bpIds }, association_id: associationId }, select: { id: true, code: true, name: true } })).map((p) => [p.id, p]));
 
     const days = new Map<string, {
       date: string;
@@ -1653,15 +1566,19 @@ class JournalService {
 
     for (const e of entries) {
       const date  = e.entry_date.toISOString().slice(0, 10);
-      const lines = e.lines.map(l => ({
-        account_code: l.account.code,
-        account_name: l.account.name,
-        bp_code:      l.business_partner?.code ?? null,
-        bp_name:      l.business_partner?.name ?? null,
-        narration:    l.narration,
-        debit:        Number(l.debit),
-        credit:       Number(l.credit),
-      }));
+      const lines = e.lines.map(l => {
+        const acc = accounts.get(l.account_id);
+        const bp  = l.business_partner_id ? bps.get(l.business_partner_id) : undefined;
+        return {
+          account_code: acc?.code ?? '',
+          account_name: acc?.name ?? '',
+          bp_code:      bp?.code ?? null,
+          bp_name:      bp?.name ?? null,
+          narration:    l.narration,
+          debit:        l.debit,
+          credit:       l.credit,
+        };
+      });
       const totalDebit = lines.reduce((s, l) => s + l.debit, 0);
 
       if (!days.has(date)) days.set(date, { date, entries: [], totalDebit: 0 });
@@ -1687,6 +1604,8 @@ class JournalService {
         days:        dayList,
         entryCount:  entries.length,
         grandTotal:  Math.round(dayList.reduce((s, d) => s + d.totalDebit, 0) * 100) / 100,
+        books:       b.books,
+        booksNotice: b.booksNotice,
       },
     };
   }
@@ -1717,85 +1636,49 @@ class JournalService {
     const fromDate = new Date(query.from);
     const toDate   = new Date(query.to);
 
+    const posted = await postedEntries(associationId, { to: toDate, accountIds: [account.id] });
+    const all = linesOf(posted.entries, account.id);
     // Opening balance = everything posted before `from`.
-    const before = await prisma.journalLine.aggregate({
-      where: {
-        account_id:    account.id,
-        journal_entry: {
-          association_id: associationId,
-          status:         JournalStatus.POSTED,
-          entry_date:     { lt: fromDate },
-        },
-      },
-      _sum: { debit: true, credit: true },
-    });
-    const openingBalance =
-      Number(before._sum.debit ?? 0) - Number(before._sum.credit ?? 0);
-
-    const lines = await prisma.journalLine.findMany({
-      where: {
-        account_id:    account.id,
-        journal_entry: {
-          association_id: associationId,
-          status:         JournalStatus.POSTED,
-          entry_date:     { gte: fromDate, lte: toDate },
-        },
-      },
-      include: {
-        journal_entry: {
-          select: {
-            id: true, entry_date: true, narration: true, reference_code: true,
-            voucher_type: true, reference_type: true, source: true,
-          },
-        },
-        business_partner: { select: { id: true, code: true, name: true } },
-      },
-      orderBy: [
-        { journal_entry: { entry_date: 'asc' } },
-        { journal_entry: { created_at: 'asc' } },
-      ],
-    });
+    const openingBalance = all.filter((l) => l.entry.entry_date < fromDate).reduce((s, l) => s + l.debit - l.credit, 0);
+    const lines = all.filter((l) => l.entry.entry_date >= fromDate);
 
     // The other side of each entry — "what was this receipt for". The
     // sub-ledger tag (unit/vendor) usually lives on this contra line, not on
     // the cash/bank line itself — e.g. a dues receipt is Dr Cash / Cr Dues
     // Receivable, and it's the Dues Receivable line that carries the unit.
-    const entryIds = [...new Set(lines.map(l => l.journal_entry.id))];
-    const contras  = await prisma.journalLine.findMany({
-      where: { journal_entry_id: { in: entryIds }, account_id: { not: account.id } },
-      include: {
-        account: { select: { code: true, name: true } },
-        business_partner: { select: { name: true } },
-      },
-    });
+    const accounts = new Map((await prisma.account.findMany({ where: { association_id: associationId }, select: { id: true, name: true } })).map((a) => [a.id, a.name]));
+    const bpIds = [...new Set(lines.flatMap((l) => l.entry.lines.map((c) => c.business_partner_id)).filter((x): x is string => !!x))];
+    const bpName = new Map((await prisma.businessPartner.findMany({ where: { id: { in: bpIds }, association_id: associationId }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
     const contraByEntry = new Map<string, string[]>();
     const contraBPByEntry = new Map<string, string[]>();
-    for (const c of contras) {
-      const list = contraByEntry.get(c.journal_entry_id) ?? [];
-      list.push(c.account.name);
-      contraByEntry.set(c.journal_entry_id, list);
-
-      if (c.business_partner) {
-        const bpList = contraBPByEntry.get(c.journal_entry_id) ?? [];
-        if (!bpList.includes(c.business_partner.name)) bpList.push(c.business_partner.name);
-        contraBPByEntry.set(c.journal_entry_id, bpList);
+    for (const e of new Set(lines.map((l) => l.entry))) {
+      for (const c of e.lines.filter((x) => x.account_id !== account.id)) {
+        const list = contraByEntry.get(e.id) ?? [];
+        list.push(accounts.get(c.account_id) ?? '');
+        contraByEntry.set(e.id, list);
+        const name = c.business_partner_id ? bpName.get(c.business_partner_id) : undefined;
+        if (name) {
+          const bpList = contraBPByEntry.get(e.id) ?? [];
+          if (!bpList.includes(name)) bpList.push(name);
+          contraBPByEntry.set(e.id, bpList);
+        }
       }
     }
 
     let balance = openingBalance;
     const rows = lines.map(l => {
-      const receipt = Number(l.debit);   // money in  — debit to cash
-      const payment = Number(l.credit);  // money out — credit to cash
+      const receipt = l.debit;   // money in  — debit to cash
+      const payment = l.credit;  // money out — credit to cash
       balance += receipt - payment;
       return {
         id:             l.id,
-        entry_id:       l.journal_entry.id,
-        date:           l.journal_entry.entry_date.toISOString().slice(0, 10),
-        reference_code: l.journal_entry.reference_code,
-        voucher_type:   l.journal_entry.voucher_type,
-        narration:      l.narration ?? l.journal_entry.narration,
-        particulars:    contraByEntry.get(l.journal_entry.id)?.join(', ') ?? '',
-        bp_name:        l.business_partner?.name ?? contraBPByEntry.get(l.journal_entry.id)?.join(', ') ?? null,
+        entry_id:       l.entry.id,
+        date:           l.entry.entry_date.toISOString().slice(0, 10),
+        reference_code: l.entry.reference_code,
+        voucher_type:   l.entry.voucher_type,
+        narration:      l.narration ?? l.entry.narration,
+        particulars:    contraByEntry.get(l.entry.id)?.join(', ') ?? '',
+        bp_name:        (l.business_partner_id ? bpName.get(l.business_partner_id) : undefined) ?? contraBPByEntry.get(l.entry.id)?.join(', ') ?? null,
         receipt,
         payment,
         balance:        Math.round(balance * 100) / 100,
@@ -1816,6 +1699,8 @@ class JournalService {
         totalReceipts,
         totalPayments,
         closingBalance: round2(openingBalance + totalReceipts - totalPayments),
+        books:          posted.books,
+        booksNotice:    posted.booksNotice,
       },
     };
   }
@@ -1858,39 +1743,18 @@ class JournalService {
 
     const round2 = (n: number) => Math.round(n * 100) / 100;
 
+    const posted = await postedEntries(associationId, { to: toDate, accountIds: [...cashIds] });
+    const accountById = new Map((await prisma.account.findMany({
+      where: { association_id: associationId }, select: { id: true, code: true, name: true, type: true },
+    })).map((a) => [a.id, a]));
+    const cashBalance = (accId: string, upTo: (d: Date) => boolean) => round2(linesOf(posted.entries, accId)
+      .filter((l) => upTo(l.entry.entry_date)).reduce((s, l) => s + l.debit - l.credit, 0));
+
     // ── Opening balances, per cash account ────────────────────────────────────
-    const openingBalances = await Promise.all(cashAccounts.map(async acc => {
-      const agg = await prisma.journalLine.aggregate({
-        where: {
-          account_id:    acc.id,
-          journal_entry: {
-            association_id: associationId,
-            status:         JournalStatus.POSTED,
-            entry_date:     { lt: fromDate },
-          },
-        },
-        _sum: { debit: true, credit: true },
-      });
-      return {
-        code:   acc.code,
-        name:   acc.name,
-        amount: round2(Number(agg._sum.debit ?? 0) - Number(agg._sum.credit ?? 0)),
-      };
-    }));
+    const openingBalances = cashAccounts.map(acc => ({ code: acc.code, name: acc.name, amount: cashBalance(acc.id, (d) => d < fromDate) }));
 
     // ── Every posted entry in the period that touches a cash account ──────────
-    const entries = await prisma.journalEntry.findMany({
-      where: {
-        association_id: associationId,
-        status:         JournalStatus.POSTED,
-        entry_date:     { gte: fromDate, lte: toDate },
-        lines:          { some: { account_id: { in: [...cashIds] } } },
-      },
-      include: {
-        lines: { include: { account: { select: { id: true, code: true, name: true, type: true } } } },
-      },
-      orderBy: { entry_date: 'asc' },
-    });
+    const entries = posted.entries.filter((e) => e.entry_date >= fromDate);
 
     type Bucket = { code: string; name: string; type: string; amount: number };
     const receipts = new Map<string, Bucket>();
@@ -1904,7 +1768,7 @@ class JournalService {
       const cashLines  = e.lines.filter(l =>  cashIds.has(l.account_id));
       const otherLines = e.lines.filter(l => !cashIds.has(l.account_id));
 
-      const cashNet = cashLines.reduce((s, l) => s + Number(l.debit) - Number(l.credit), 0);
+      const cashNet = cashLines.reduce((s, l) => s + l.debit - l.credit, 0);
 
       // Contra: money moved between two cash accounts. Not a receipt or payment.
       if (Math.abs(cashNet) < 0.005) { contraCount++; continue; }
@@ -1915,12 +1779,12 @@ class JournalService {
       // The contra side carries the nature of the transaction. For a receipt
       // the other accounts are credited; for a payment they are debited.
       for (const l of otherLines) {
-        const amount = isReceipt ? Number(l.credit) - Number(l.debit)
-                                 : Number(l.debit)  - Number(l.credit);
+        const amount = isReceipt ? l.credit - l.debit : l.debit - l.credit;
         if (Math.abs(amount) < 0.005) continue;
 
-        const key = l.account.code;
-        const b   = target.get(key) ?? { code: l.account.code, name: l.account.name, type: l.account.type, amount: 0 };
+        const acc = accountById.get(l.account_id);
+        const key = acc?.code ?? '';
+        const b   = target.get(key) ?? { code: key, name: acc?.name ?? '', type: acc?.type ?? '', amount: 0 };
         b.amount += amount;
         target.set(key, b);
       }
@@ -1944,24 +1808,7 @@ class JournalService {
 
     // Closing per account, computed independently so it can be cross-checked
     // against opening + receipts - payments rather than derived from it.
-    const closingBalances = await Promise.all(cashAccounts.map(async acc => {
-      const agg = await prisma.journalLine.aggregate({
-        where: {
-          account_id:    acc.id,
-          journal_entry: {
-            association_id: associationId,
-            status:         JournalStatus.POSTED,
-            entry_date:     { lte: toDate },
-          },
-        },
-        _sum: { debit: true, credit: true },
-      });
-      return {
-        code:   acc.code,
-        name:   acc.name,
-        amount: round2(Number(agg._sum.debit ?? 0) - Number(agg._sum.credit ?? 0)),
-      };
-    }));
+    const closingBalances = cashAccounts.map(acc => ({ code: acc.code, name: acc.name, amount: cashBalance(acc.id, () => true) }));
 
     const closingTotal = round2(closingBalances.reduce((s, b) => s + b.amount, 0));
     const expected     = round2(openingTotal + totalReceipts - totalPayments);
@@ -1986,6 +1833,8 @@ class JournalService {
         isReconciled: Math.abs(closingTotal - expected) < 0.005,
         difference:   round2(closingTotal - expected),
         contraEntriesExcluded: contraCount,
+        books:        posted.books,
+        booksNotice:  posted.booksNotice,
       },
     };
   }
