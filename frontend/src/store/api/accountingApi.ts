@@ -237,6 +237,14 @@ export interface IEGroup {
   total: number;
 }
 
+/** Opening balances typed on account / partner records, not yet in the books (Accounting → Opening balances). */
+export interface TypedOpening {
+  kind: 'ACCOUNT' | 'PARTNER'; id: string; name: string;
+  account: { id: string; code: string; name: string } | null; partner: { id: string; code: string } | null;
+  amount: number; side: 'DEBIT' | 'CREDIT'; date: string | null; problem: string | null;
+}
+export interface TypedOpenings { rows: TypedOpening[]; equity: { id: string; code: string; name: string } | null; ready: number }
+
 export interface IEPeriod {
   /** Where the figures came from (Integrata Ledger after switching over) and any notice about them. */
   books?: 'GOLD' | 'LEDGER';
@@ -683,6 +691,14 @@ const accountingApi = baseApi.injectEndpoints({
       },
       providesTags: ['Journal'],
     }),
+    getTypedOpenings: builder.query<{ data: TypedOpenings }, void>({
+      query: () => '/accounting/opening-balances',
+      providesTags: ['Journal', 'Account'],
+    }),
+    postTypedOpenings: builder.mutation<{ data: { posted: { date: string; reference_code: string; lines: number; toEquity: number }[]; left: number } }, { asOn: string }>({
+      query: (body) => ({ url: '/accounting/opening-balances/post', method: 'POST', body }),
+      invalidatesTags: ['Journal', 'Account'],
+    }),
     getDayBook: builder.query<{ data: DayBookResult }, { from: string; to: string }>({
       query: ({ from, to }) => `/accounting/journal/day-book?from=${from}&to=${to}`,
       providesTags: ['Journal'],
@@ -802,6 +818,8 @@ export const {
   useGetReceiptsPaymentsQuery,
   useGetIncomeExpenditureQuery,
   useGetDayBookQuery,
+  useGetTypedOpeningsQuery,
+  usePostTypedOpeningsMutation,
   useGetCashBookQuery,
   useGetLedgerQuery,
   useGetAllLedgerQuery,

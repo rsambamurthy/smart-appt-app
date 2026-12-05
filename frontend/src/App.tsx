@@ -79,6 +79,7 @@ import BalanceSheetPage from './pages/accounting/BalanceSheetPage';
 import TrialBalancePage from './pages/accounting/TrialBalancePage';
 import CashBookPage from './pages/accounting/CashBookPage';
 import DayBookPage from './pages/accounting/DayBookPage';
+import OpeningBalancesPage from './pages/accounting/OpeningBalancesPage';
 import ReceiptsPaymentsPage from './pages/accounting/ReceiptsPaymentsPage';
 import IncomeExpenditurePage from './pages/accounting/IncomeExpenditurePage';
 import FYClosurePage    from './pages/accounting/FYClosurePage';
@@ -263,6 +264,7 @@ export default function App() {
         {!IS_NATIVE && <Route path="/accounting/balance-sheet"     element={<ProtectedRoute><MenuFeatureGate itemId="balance_sheet" label="Balance Sheet"><BalanceSheetPage /></MenuFeatureGate></ProtectedRoute>} />}
         {!IS_NATIVE && <Route path="/accounting/trial-balance"     element={<ProtectedRoute><MenuFeatureGate itemId="trial_balance" label="Trial Balance"><TrialBalancePage /></MenuFeatureGate></ProtectedRoute>} />}
         {!IS_NATIVE && <Route path="/accounting/cash-book"         element={<ProtectedRoute><MenuFeatureGate itemId="cash_book" label="Cash / Bank Book"><CashBookPage /></MenuFeatureGate></ProtectedRoute>} />}
+        {!IS_NATIVE && <Route path="/accounting/opening-balances"  element={<ProtectedRoute><MenuFeatureGate itemId="opening_balances" label="Opening Balances"><OpeningBalancesPage /></MenuFeatureGate></ProtectedRoute>} />}
         {!IS_NATIVE && <Route path="/accounting/day-book"          element={<ProtectedRoute><MenuFeatureGate itemId="day_book" label="Day Book"><DayBookPage /></MenuFeatureGate></ProtectedRoute>} />}
         {!IS_NATIVE && <Route path="/accounting/receipts-payments" element={<ProtectedRoute><MenuFeatureGate itemId="receipts_payments" label="Receipts & Payments"><ReceiptsPaymentsPage /></MenuFeatureGate></ProtectedRoute>} />}
         {!IS_NATIVE && <Route path="/accounting/income-expenditure" element={<ProtectedRoute><MenuFeatureGate itemId="income_expenditure" label="Income & Expenditure"><IncomeExpenditurePage /></MenuFeatureGate></ProtectedRoute>} />}

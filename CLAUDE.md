@@ -93,13 +93,19 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
     payments and the balance-sheet schedules read posted entries through one `postedEntries`
     (`modules/accounting/books.service.ts`): Gold's journal, or for a connected association Ledger's
     (`ledgerVouchers` → `GET /reports/vouchers`), with accounts and partners put back on Gold's records by code and
-    reference. Typed-in opening balances (account / partner records) are still Gold's. Never query journal lines
+    reference. Typed-in opening balances (account / partner records) are still Gold's until posted (Opening balances, below). Never query journal lines
     directly for a report — go through `postedEntries` or `accountTotals`.
   - What staff see (anyone with `accounting.view`): `BooksBanner` above every `/accounting` screen ("Books: Integrata
     Ledger", entries on the way; wording in `frontend/src/lib/books.ts`) and Administration → Integrata Ledger
     (`/admin/ledger`, menu item `system_ledger`, the same `LedgerCard` read-only). Nothing shows without a Ledger link. Typed-in openings are listed, not sent. Control accounts go to Ledger as CONTROL (1004 dues, 2004 vendors'
   dues, bank accounts) or TAG (any other head an association marks, e.g. an asset by supplier) — `partyModeOf`. A GSTIN
   Ledger refuses brings the partner in without it, listed. Tests: `tests/ledger.test.ts` (a stand-in Ledger).
+- **Opening balances typed on records** (account / business-partner `opening_balance`, from the Chart of Accounts and
+  the unit / vendor / bank uploads) are not entries. Accounting → Opening balances (`/accounting/opening-balances`,
+  `opening-entries.service.ts`) lists them with where each goes and why one can't go (a group or control account, no
+  control account for the partner's type), and posts them: one JV per opening date (reference type `TYPED_OPENINGS`,
+  partners on their type's control account, the difference to 5003 / 5001) and clears the typed figures in the same
+  transaction, so nothing is counted twice. Then they are ordinary entries (and reach Ledger like any other).
 - Uploads of spreadsheets in the browser: one reader, `frontend/src/lib/spreadsheet.ts` (`readSheetRows`,
   `rowsAsObjects`; .xlsx through exceljs, .csv).
 - Journal entries: every posting and edit checks that its accounts and business partners belong to the association
