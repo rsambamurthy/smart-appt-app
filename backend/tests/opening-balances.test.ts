@@ -9,7 +9,8 @@ const account = (code: string) => prisma.account.findFirstOrThrow({ where: { ass
 beforeAll(async () => {
   s = await society();
   const dues = await account('1004');
-  const unitBp = await prisma.businessPartner.findFirstOrThrow({ where: { association_id: s.associationId, bp_type_id: dues.bp_type_id! } });
+  const unitBp = await prisma.businessPartner.findFirst({ where: { association_id: s.associationId, bp_type_id: dues.bp_type_id! } })
+    ?? await prisma.businessPartner.create({ data: { association_id: s.associationId, code: 'U-OB-1', name: `Flat ${s.units[0].flat_number}`, bp_category: 'UNIT', bp_type_id: dues.bp_type_id!, unit_id: s.units[0].id } });
   await prisma.account.update({ where: { id: (await account('1001')).id }, data: { opening_balance: 5000, opening_balance_type: 'DEBIT', opening_balance_date: new Date('2026-04-01') } });
   await prisma.businessPartner.update({ where: { id: unitBp.id }, data: { opening_balance: 1200, opening_balance_type: 'DEBIT', opening_balance_date: null } });
   // Typed on the control account itself: no partner, so it can't be posted as it stands.
