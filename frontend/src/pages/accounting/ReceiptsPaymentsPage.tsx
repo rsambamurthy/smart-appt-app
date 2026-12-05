@@ -1,4 +1,5 @@
 import { useState, useRef, Fragment, CSSProperties } from 'react';
+import FiguresFrom from '../../components/ledger/FiguresFrom';
 import Layout from '../../components/organisms/Layout';
 import PageSubHeader from '../../components/molecules/PageSubHeader';
 import { useGetReceiptsPaymentsQuery, RPRow, RPBalance } from '../../store/api/accountingApi';
@@ -141,6 +142,8 @@ export default function ReceiptsPaymentsPage() {
       <PageSubHeader crumbs={[{ label: 'Accounting' }, { label: 'Receipts & Payments' }]} />
 
       <div style={{ padding: '1.25rem 1.5rem 3rem', maxWidth: 1100 }}>
+
+        <FiguresFrom books={rp?.books} booksNotice={rp?.booksNotice} />
 
         <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '14px 18px', marginBottom: 20 }}>
           <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>

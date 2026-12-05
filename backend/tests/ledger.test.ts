@@ -9,6 +9,8 @@ import { API, as, newPhone, prisma, society, type Society } from './helpers';
 type Call = { method: string; path: string; body: any; auth: string };
 const calls: Call[] = [];
 let answer: (c: Call) => { status: number; body: unknown } | undefined = () => undefined;
+/** What the stand-in Ledger's GET /reports/vouchers answers. */
+let ledgerVouchers: unknown[] = [];
 
 /** The stand-in Ledger: platform and migration endpoints with plausible answers. */
 const fakeLedger = (async (url: string, init: RequestInit) => {
@@ -28,6 +30,7 @@ const fakeLedger = (async (url: string, init: RequestInit) => {
   if (c.method === 'PUT' && c.path.startsWith('/api/v1/vouchers/external/')) return json(200, { result: 'CREATED', voucher: { id: crypto.randomUUID(), number: c.body.number, status: c.body.status } });
   if (c.method === 'POST' && /^\/api\/v1\/vouchers\/external\/[^/]+\/cancel$/.test(c.path)) return json(200, { result: 'CANCELLED', voucher: null });
   if (c.path === '/api/v1/reports/account-totals') return json(200, { from: null, to: '2027-03-31', rows: [{ code: '1001', debit: { amount: '12345.67' }, credit: { amount: '0.00' } }, { code: '3001', debit: { amount: '0.00' }, credit: { amount: '12345.67' } }] });
+  if (c.path === '/api/v1/reports/vouchers') return json(200, { from: u.searchParams.get('from'), to: u.searchParams.get('to'), truncated: false, vouchers: ledgerVouchers });
   if (c.path === '/api/v1/migration/compare') return json(200, { matches: true, asOf: c.body.asOf, from: c.body.from, totals: {}, accountDiffs: [], partyDiffs: [], partyDiffCount: 0 });
   return json(404, { error: 'Not found', code: 'NOT_FOUND' });
 }) as unknown as typeof fetch;
@@ -250,12 +253,52 @@ describe('Integrata Ledger: switching over', () => {
     expect(pnl).toMatchObject({ books: 'LEDGER', totalIncome: 12345.67 });
   });
 
+  it("ledgers, sub-ledgers, cash book, day book, receipts and payments and schedules read Ledger's entries", async () => {
+    const e = await entry('Dues received, as Ledger has it', 10);
+    const cashAcc = await cash(), dues = await account('1004');
+    const bp = await prisma.businessPartner.findFirstOrThrow({ where: { association_id: s.associationId } });
+    ledgerVouchers = [{
+      id: crypto.randomUUID(), number: 'RV-2026-27-0999', type: 'RV', date: '2026-07-01', narration: 'From Ledger', externalRef: e.id, createdAt: new Date().toISOString(),
+      lines: [
+        { id: crypto.randomUUID(), accountCode: '1001', partyRef: null, partyName: null, debit: { amount: '4321.00' }, credit: { amount: '0.00' }, narration: null },
+        { id: crypto.randomUUID(), accountCode: '1004', partyRef: bp.id, partyName: bp.name, debit: { amount: '0.00' }, credit: { amount: '4321.00' }, narration: null },
+      ],
+    }];
+    const fy = 'from=2026-04-01&to=2027-03-31';
+    calls.length = 0;
+    const ledger = (await as(s.treasurer).get(`${API}/accounting/journal/ledger?account_id=${cashAcc.id}&${fy}`).expect(200)).body.data;
+    expect(ledger).toMatchObject({ books: 'LEDGER', closingBalance: 4321 });
+    expect(ledger.rows).toEqual([expect.objectContaining({ reference_code: 'RV-2026-27-0999', narration: 'From Ledger', debit: 4321, source: e.source })]);
+    expect(calls.find((c) => c.path === '/api/v1/reports/vouchers')).toBeTruthy();
+    const cb = (await as(s.treasurer).get(`${API}/accounting/journal/cash-book?kind=CASH&${fy}`).expect(200)).body.data;
+    expect(cb).toMatchObject({ books: 'LEDGER', totalReceipts: 4321, rows: [expect.objectContaining({ entry_id: e.id, particulars: dues.name, bp_name: bp.name })] });
+    const db = (await as(s.treasurer).get(`${API}/accounting/journal/day-book?${fy}`).expect(200)).body.data;
+    expect(db).toMatchObject({ books: 'LEDGER', entryCount: 1, grandTotal: 4321 });
+    expect(db.days[0].entries[0].lines[1]).toMatchObject({ account_code: '1004', bp_name: bp.name });
+    const rp = (await as(s.treasurer).get(`${API}/accounting/journal/receipts-payments?${fy}`).expect(200)).body.data;
+    expect(rp).toMatchObject({ books: 'LEDGER', totalReceipts: 4321, receipts: [expect.objectContaining({ code: '1004', amount: 4321 })] });
+    const sub = (await as(s.treasurer).get(`${API}/accounting/journal/ledger/sub?account_id=${dues.id}&${fy}`).expect(200)).body.data;
+    expect(sub.books).toBe('LEDGER');
+    expect(sub.bps.find((x: any) => x.bp.id === bp.id)).toMatchObject({ closingBalance: -4321 });
+    const bs = (await as(s.treasurer).get(`${API}/accounting/journal/balance-sheet?asOf=2027-03-31&schedules=true`).expect(200)).body.data;
+    expect(bs.schedules.find((x: any) => x.account.code === '1004').rows).toEqual([expect.objectContaining({ name: bp.name, amount: -4321 })]);
+    const all = (await as(s.treasurer).get(`${API}/accounting/journal/ledger/all?${fy}`).expect(200)).body;
+    expect(all.books).toBe('LEDGER');
+    expect(all.data.find((x: any) => x.account.code === '1001').closingBalance).toBe(4321);
+    ledgerVouchers = [];
+  });
+
   it("falls back to Gold's copy, and says so, when Ledger cannot be reached", async () => {
     setLedgerFetch((async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch);
     const tb = (await as(s.treasurer).get(`${API}/accounting/journal/trial-balance?asOf=2027-03-31`).expect(200)).body.data;
     setLedgerFetch(fakeLedger);
     expect(tb).toMatchObject({ books: 'GOLD', booksNotice: expect.stringMatching(/could not be reached/) });
     expect(tb.accounts.find((a: any) => a.code === '1001').totalDebit).not.toBe(12345.67);
+    setLedgerFetch((async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch);
+    const cb = (await as(s.treasurer).get(`${API}/accounting/journal/cash-book?kind=CASH&from=2026-04-01&to=2027-03-31`).expect(200)).body.data;
+    setLedgerFetch(fakeLedger);
+    expect(cb).toMatchObject({ books: 'GOLD', booksNotice: expect.stringMatching(/could not be reached/) });
+    expect(cb.totalReceipts).toBeGreaterThan(0);
   });
 
   it('the operator can send everything again; only a connected association can', async () => {
