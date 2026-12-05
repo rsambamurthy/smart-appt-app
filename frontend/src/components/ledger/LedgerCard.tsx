@@ -5,6 +5,7 @@
  */
 import { Alert, Badge, Button, Card, Stat, StatGrid, fmtDateTime } from '@integrata/ui';
 import '@integrata/ui/stats.css';
+import OpenInLedger from './OpenInLedger';
 import { useGetLedgerStatusQuery, useLedgerActionMutation, type LedgerAction, type LedgerStatus } from '../../store/api/ledgerApi';
 
 const LABEL: Record<LedgerStatus['status'], [string, 'neutral' | 'info' | 'success' | 'warning' | 'error' | 'accent']> = {
@@ -38,7 +39,7 @@ export default function LedgerCard({ associationId, operator = false }: { associ
           {s.status === 'MIGRATED' && <Button small busy={busy} onClick={switchOver}>Switch over to Ledger</Button>}
           {connected && <Button small variant="secondary" busy={busy} onClick={() => run('resend')}>Send everything again</Button>}
         </>
-      ) : undefined}
+      ) : connected ? <OpenInLedger className="btn btn-primary btn-sm" /> : undefined}
     >
       {failed && <Alert kind="error">{failed.detail ?? failed.error}</Alert>}
       {s.ledgerConfigured === false && <Alert kind="warning">Integrata Ledger is not set up on this server (LEDGER_URL, LEDGER_PLATFORM_TOKEN, SECRETS_KEY).</Alert>}

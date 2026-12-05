@@ -8,6 +8,7 @@ import { fmtDateTime } from '@integrata/ui';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useGetLedgerStatusQuery } from '../../store/api/ledgerApi';
 import { booksSummary } from '../../lib/books';
+import OpenInLedger from './OpenInLedger';
 
 export default function BooksBanner() {
   const { has, isLoading } = usePermissions();
@@ -21,6 +22,7 @@ export default function BooksBanner() {
       <span style={{ color: 'var(--color-text-muted, #64748b)' }}>{b.text}</span>
       {b.waiting && <span className={`badge ${b.waiting.stuck ? 'badge-yellow' : 'badge-blue'}`}>{b.waiting.text}</span>}
       <Link to="/admin/ledger">Details</Link>
+      {data?.data.status === 'CONNECTED' && <OpenInLedger />}
     </div>
   );
 }

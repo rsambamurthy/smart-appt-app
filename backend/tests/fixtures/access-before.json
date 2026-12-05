@@ -4,6 +4,7 @@
  {"key":"POST /api/v1/ledger/associations/:id/prepare","allowed":[]},
  {"key":"POST /api/v1/ledger/associations/:id/migrate","allowed":[]},
  {"key":"POST /api/v1/ledger/associations/:id/connect","allowed":[]},
+ {"key":"POST /api/v1/ledger/open","allowed":["MANAGER","TREASURER","COMMITTEE"]},
  {"key":"POST /api/v1/ledger/associations/:id/resend","allowed":[]},
  {"key":"POST /api/v1/ledger/associations/:id/compare","allowed":[]},
  {"key":"DELETE /api/v1/accounting/accounts/:id","allowed":["MANAGER","TREASURER"]},

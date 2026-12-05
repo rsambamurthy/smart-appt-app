@@ -30,6 +30,7 @@ const fakeLedger = (async (url: string, init: RequestInit) => {
   if (c.method === 'PUT' && c.path.startsWith('/api/v1/vouchers/external/')) return json(200, { result: 'CREATED', voucher: { id: crypto.randomUUID(), number: c.body.number, status: c.body.status } });
   if (c.method === 'POST' && /^\/api\/v1\/vouchers\/external\/[^/]+\/cancel$/.test(c.path)) return json(200, { result: 'CANCELLED', voucher: null });
   if (c.path === '/api/v1/reports/account-totals') return json(200, { from: null, to: '2027-03-31', rows: [{ code: '1001', debit: { amount: '12345.67' }, credit: { amount: '0.00' } }, { code: '3001', debit: { amount: '0.00' }, credit: { amount: '12345.67' } }] });
+  if (c.path === '/api/v1/handover') return json(201, { url: 'https://ledger.test/handover/lgh_once', expiresAt: new Date(Date.now() + 120_000).toISOString() });
   if (c.path === '/api/v1/reports/vouchers') return json(200, { from: u.searchParams.get('from'), to: u.searchParams.get('to'), truncated: false, vouchers: ledgerVouchers });
   if (c.path === '/api/v1/migration/compare') return json(200, { matches: true, asOf: c.body.asOf, from: c.body.from, totals: {}, accountDiffs: [], partyDiffs: [], partyDiffCount: 0 });
   return json(404, { error: 'Not found', code: 'NOT_FOUND' });
@@ -156,6 +157,8 @@ describe('Integrata Ledger: switching over', () => {
 
   it('only the platform operator switches over, and only once every year matches', async () => {
     await as(s.treasurer).post(`${API}/ledger/associations/${s.associationId}/connect`, {}).expect(403);
+    // Nothing to open before the books are on Ledger.
+    expect((await as(s.treasurer).post(`${API}/ledger/open`, {})).status).toBe(422);
     const notYet = await as(operator).post(`${API}/ledger/associations/${s.associationId}/connect`, {});
     expect(notYet.status).toBe(422);
     expect(notYet.body.message).toMatch(/every year matches/);
@@ -226,6 +229,21 @@ describe('Integrata Ledger: switching over', () => {
     await syncAssociation(s.associationId);
     expect(synced(e.id)).toHaveLength(1);
     expect((await as(s.treasurer).get(`${API}/ledger`).expect(200)).body.data).toMatchObject({ waiting: 0, failing: 0, syncError: null });
+  });
+
+  it('"Open in Integrata Ledger": a one-time link for the signed-in person, back to the page they were on', async () => {
+    process.env.FRONTEND_URL = 'https://gold.example';
+    calls.length = 0;
+    const r = await as(s.treasurer).post(`${API}/ledger/open`, { returnPath: '/accounting/trial-balance' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.data.url).toBe('https://ledger.test/handover/lgh_once');
+    const sent = calls.find((c) => c.path === '/api/v1/handover')!;
+    expect(sent.body).toMatchObject({ user: { ref: s.treasurer.id, name: expect.any(String) }, returnUrl: 'https://gold.example/accounting/trial-balance' });
+    // Only Gold's own pages to go back to.
+    await as(s.treasurer).post(`${API}/ledger/open`, { returnPath: '//evil.example/x' }).expect(200);
+    expect(calls.filter((c) => c.path === '/api/v1/handover')[1].body.returnUrl).toBe('https://gold.example/accounting');
+    await as(s.residents[0]).post(`${API}/ledger/open`, {}).expect(403);
+    delete process.env.FRONTEND_URL;
   });
 
   it("the treasurer sees where the books are kept: Administration → Integrata Ledger, read-only", async () => {
