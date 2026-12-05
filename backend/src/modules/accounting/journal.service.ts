@@ -292,6 +292,11 @@ class JournalService {
     });
   }
 
+  /** Post a generated entry (typed opening balances); the same checks as every automatic posting. */
+  postEntry(associationId: string, opts: Parameters<JournalService['post']>[1]) {
+    return this.post(associationId, opts);
+  }
+
   // ── AUTO-POST: Bill generated (one call per bill) ─────────────────────────
   // DR 1004 Dues Receivable / CR 3001 Maintenance Income
   async postBillGenerated(
@@ -1496,26 +1501,15 @@ class JournalService {
     // ── Opening balances that were never journalised ──────────────────────────
     const warnings: string[] = [];
 
-    const obAccounts = await prisma.account.findMany({
-      where: { association_id: associationId, opening_balance: { not: null }, is_active: true },
-      select: { code: true, name: true, opening_balance: true },
-    });
-    const obEntryCount = await prisma.journalEntry.count({
-      where: { association_id: associationId, reference_type: 'OPENING_BALANCE', status: JournalStatus.POSTED },
-    });
-    if (obAccounts.length > 0 && obEntryCount === 0) {
+    // Typed onto records and not yet posted (Accounting → Opening balances posts them).
+    const [obAccounts, obBPCount] = await Promise.all([
+      prisma.account.count({ where: { association_id: associationId, opening_balance: { not: null }, is_active: true } }),
+      prisma.businessPartner.count({ where: { association_id: associationId, opening_balance: { not: null }, is_active: true } }),
+    ]);
+    if (obAccounts + obBPCount > 0) {
       warnings.push(
-        `${obAccounts.length} account(s) carry an opening balance that has not been posted as a journal entry, ` +
-        `so it is excluded from this trial balance.`,
-      );
-    }
-
-    const obBPCount = await prisma.businessPartner.count({
-      where: { association_id: associationId, opening_balance: { not: null }, is_active: true },
-    });
-    if (obBPCount > 0 && obEntryCount === 0) {
-      warnings.push(
-        `${obBPCount} business partner(s) carry an opening balance that has not been posted as a journal entry.`,
+        `${obAccounts + obBPCount} opening balance(s) typed on account or business-partner records are not in the books yet, ` +
+        `so this trial balance leaves them out. Post them from Accounting → Opening balances.`,
       );
     }
 

@@ -1,4 +1,7 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
+import { z } from 'zod';
+import { UnprocessableError } from '../../utils/errors';
+import { postTypedOpenings, typedOpenings } from './opening-entries.service';
 import multer from 'multer';
 import { accountingController }  from './accounting.controller';
 import { journalController }     from './journal.controller';
@@ -102,6 +105,20 @@ router.get ('/journal',         can('accounting.view'), journalController.list);
 // that, defaulting to MANAGER/TREASURER (today's actual behavior,
 // unchanged) so a Manager can still re-assign it later.
 router.post('/journal',         can('accounting.post'), ...journalController.createManual);
+
+// Opening balances typed on account / partner records: review, then post them as journal entries.
+const AsOn = z.object({ asOn: z.iso.date({ error: 'Give the date the opening balances are as on, like 2026-04-01.' }) });
+router.get ('/opening-balances',      requireModuleFull(ModuleKey.ACCOUNTING), can('accounting.view'), (async (req, res, next) => {
+  try { res.json({ data: await typedOpenings((req as never as { user: { association_id: string } }).user.association_id) }); } catch (e) { next(e); }
+}) as RequestHandler);
+router.post('/opening-balances/post', requireModuleFull(ModuleKey.ACCOUNTING), can('accounting.post'), (async (req, res, next) => {
+  try {
+    const user = (req as never as { user: { id: string; association_id: string } }).user;
+    const parsed = AsOn.safeParse(req.body);
+    if (!parsed.success) throw new UnprocessableError(parsed.error.issues[0].message);
+    res.json({ data: await postTypedOpenings(user.association_id, user.id, parsed.data.asOn) });
+  } catch (e) { next(e); }
+}) as RequestHandler);
 router.get ('/journal/ledger',     requireModuleFull(ModuleKey.ACCOUNTING), can('accounting.view'), journalController.getLedger);
 router.get ('/journal/ledger/all', requireModuleFull(ModuleKey.ACCOUNTING), can('accounting.view'), journalController.getAllLedger);
 router.get ('/journal/ledger/sub', requireModuleFull(ModuleKey.ACCOUNTING), can('accounting.view'), journalController.getSubLedger);
