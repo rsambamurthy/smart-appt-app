@@ -4,6 +4,7 @@
  * switches over and sends everything again, because that creates the association's company in Ledger with the
  * platform token and moves where its books are kept.
  */
+import { z } from 'zod';
 import { Router, type Response, type NextFunction } from 'express';
 import { authenticate } from '../../middleware/auth';
 import { can, platformOnly } from '../../middleware/permissions';
@@ -24,6 +25,12 @@ const association = async (id: string) => {
 };
 
 router.get('/', can('accounting.view'), h(async (req, res) => { res.json({ data: await ledger.status(req.user!.association_id) }); }) as never);
+// "Open in Integrata Ledger" (read-only screens): a one-time link for the signed-in person; the browser goes there.
+const OpenBody = z.object({ returnPath: z.string().max(300).nullish() });
+router.post('/open', can('accounting.view'), h(async (req, res) => {
+  const body = OpenBody.safeParse(req.body ?? {});
+  res.json({ data: await ledger.openInLedger(req.user!.association_id, req.user!, body.success ? body.data.returnPath : null) });
+}) as never);
 
 router.get('/associations/:id', platformOnly, h(async (req, res) => { res.json({ data: await ledger.status(await association(req.params.id as string)) }); }) as never);
 router.post('/associations/:id/prepare', platformOnly, h(async (req, res) => { res.status(201).json({ data: await ledger.prepare(await association(req.params.id as string)) }); }) as never);

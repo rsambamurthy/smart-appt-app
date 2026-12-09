@@ -363,6 +363,25 @@ export async function compareConnected() {
   }
 }
 
+// ── Open in Integrata Ledger ─────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * "Open in Integrata Ledger": Ledger makes a one-time link (two minutes) that signs this person in to its screens,
+ * read-only, for the association's books (`POST /api/v1/handover` with the association's key). "Back to SmartAppt
+ * Gold" returns to `returnPath` on Gold's web address (FRONTEND_URL). Only once the association has switched over.
+ */
+export async function openInLedger(associationId: string, user: { id: string; name: string }, returnPath?: string | null) {
+  const l = await link(associationId);
+  if (l.status !== 'CONNECTED') throw new UnprocessableError('This association\'s books are not on Integrata Ledger yet.');
+  const base = process.env.FRONTEND_URL?.replace(/\/$/, '');
+  const path = returnPath && returnPath.startsWith('/') && !returnPath.startsWith('//') ? returnPath : '/accounting';
+  const returnUrl = base && /^https:\/\//.test(base) ? `${base}${path}` : null;
+  const email = (await prisma.user.findUnique({ where: { id: user.id }, select: { email: true } }))?.email ?? null;
+  const r = await clientFor(l, 'posting').handover({ user: { ref: user.id, name: user.name, email }, returnUrl });
+  logger.info('ledger: opened by a person', { associationId, userId: user.id });
+  return { url: r.url, expiresAt: r.expiresAt };
+}
+
 // ── Reports from Ledger ──────────────────────────────────────────────────────────────────────────────────────────
 
 /**

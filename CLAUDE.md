@@ -97,7 +97,10 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
     directly for a report — go through `postedEntries` or `accountTotals`.
   - What staff see (anyone with `accounting.view`): `BooksBanner` above every `/accounting` screen ("Books: Integrata
     Ledger", entries on the way; wording in `frontend/src/lib/books.ts`) and Administration → Integrata Ledger
-    (`/admin/ledger`, menu item `system_ledger`, the same `LedgerCard` read-only). Nothing shows without a Ledger link. Typed-in openings are listed, not sent. Control accounts go to Ledger as CONTROL (1004 dues, 2004 vendors'
+    (`/admin/ledger`, menu item `system_ledger`, the same `LedgerCard` read-only). Nothing shows without a Ledger link.
+    **Open in Integrata Ledger** (`OpenInLedger`, on the banner and the card once CONNECTED): `POST /api/v1/ledger/open`
+    → `openInLedger` asks Ledger (`ledgerClient.handover`, the association's key) for a one-time link for the signed-in
+    person and the browser goes there; Ledger's screens are read-only and link back to the page (FRONTEND_URL + path). Typed-in openings are listed, not sent. Control accounts go to Ledger as CONTROL (1004 dues, 2004 vendors'
   dues, bank accounts) or TAG (any other head an association marks, e.g. an asset by supplier) — `partyModeOf`. A GSTIN
   Ledger refuses brings the partner in without it, listed. Tests: `tests/ledger.test.ts` (a stand-in Ledger).
 - **Opening balances typed on records** (account / business-partner `opening_balance`, from the Chart of Accounts and

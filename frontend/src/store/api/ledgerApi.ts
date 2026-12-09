@@ -31,6 +31,10 @@ export const ledgerApi = baseApi.injectEndpoints({
       query: (associationId) => (associationId ? `/ledger/associations/${associationId}` : '/ledger'),
       providesTags: ['Ledger'],
     }),
+    /** A one-time link to Integrata Ledger's screens for the signed-in person (two minutes). */
+    openInLedger: builder.mutation<{ data: { url: string; expiresAt: string } }, { returnPath?: string }>({
+      query: (body) => ({ url: '/ledger/open', method: 'POST', body }),
+    }),
     ledgerAction: builder.mutation<{ data: LedgerStatus }, { associationId: string; action: LedgerAction }>({
       query: ({ associationId, action }) => ({ url: `/ledger/associations/${associationId}/${action}`, method: 'POST', body: {} }),
       invalidatesTags: ['Ledger'],
@@ -38,4 +42,4 @@ export const ledgerApi = baseApi.injectEndpoints({
   }),
 });
 
-export const { useGetLedgerStatusQuery, useLedgerActionMutation } = ledgerApi;
+export const { useGetLedgerStatusQuery, useLedgerActionMutation, useOpenInLedgerMutation } = ledgerApi;
