@@ -253,6 +253,18 @@ describe('Integrata Ledger: switching over', () => {
     expect(pnl).toMatchObject({ books: 'LEDGER', totalIncome: 12345.67 });
   });
 
+  it('a report read straight after posting sends what is queued first, so it shows the new entry', async () => {
+    const e = await entry('Posted just now', 25);
+    expect(await queued()).toBe(1);
+    calls.length = 0;
+    const tb = (await as(s.treasurer).get(`${API}/accounting/journal/trial-balance?asOf=2027-03-31`).expect(200)).body.data;
+    expect(tb).toMatchObject({ books: 'LEDGER', booksNotice: null });
+    const order = calls.map((c) => c.path);
+    expect(order.indexOf(`/api/v1/vouchers/external/${e.id}`)).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf(`/api/v1/vouchers/external/${e.id}`)).toBeLessThan(order.indexOf('/api/v1/reports/account-totals'));
+    expect(await queued()).toBe(0);
+  });
+
   it("ledgers, sub-ledgers, cash book, day book, receipts and payments and schedules read Ledger's entries", async () => {
     const e = await entry('Dues received, as Ledger has it', 10);
     const cashAcc = await cash(), dues = await account('1004');

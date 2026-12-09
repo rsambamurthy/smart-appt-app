@@ -83,7 +83,8 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
     a deleted one is cancelled); Ledger replaces a changed posted voucher (`-R2`). `NOT_IN_LEDGER` → accounts and
     partners are sent and the entry tried again; failures stay queued with their reason (card: waiting / not accepted
     yet). Years follow the entries. Job `ledger.compare` (02:40) compares every connected association nightly.
-    "Send everything again" (`resend`) re-queues all entries and the masters.
+    "Send everything again" (`resend`) re-queues all entries and the masters. A report read from Ledger first sends
+    whatever is still queued (`readFromLedger`), so it shows an entry made a moment ago.
   - **Statements from Ledger:** the trial balance, P&L, income and expenditure and balance sheet are all drawn from one
     `accountTotals` (journal.service.ts; posted entries within the dates only). For a connected association the
     totals come from Ledger (`ledgerTotals` → `GET /reports/account-totals`) on Gold's chart; if Ledger can't be

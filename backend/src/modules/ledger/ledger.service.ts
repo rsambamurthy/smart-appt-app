@@ -383,15 +383,21 @@ export function ledgerVouchers(associationId: string, q: { from?: string; to?: s
 }
 
 /**
- * Read a report from Ledger for a connected association. `connected: false` → Gold's journal is the books. `data:
- * null` → Ledger couldn't be reached and the caller shows Gold's copy with `notice`; entries still on their way are
- * mentioned too.
+ * Read a report from Ledger for a connected association. Anything still queued is sent first, so the report includes
+ * what was just entered. `connected: false` → Gold's journal is the books. `data: null` → Ledger couldn't be reached
+ * and the caller shows Gold's copy with `notice`; entries that still couldn't be sent are mentioned too.
  */
 async function readFromLedger<T>(associationId: string, read: (lg: Client) => Promise<T>):
   Promise<{ connected: false } | { connected: true; data: T | null; notice: string | null }> {
   const l = await prisma.ledgerLink.findUnique({ where: { association_id: associationId } });
   if (!l || l.status !== 'CONNECTED') return { connected: false };
-  const waiting = await prisma.ledgerOutbox.count({ where: { association_id: associationId } });
+  // Entries made in Gold moments ago are still queued (the job sends every minute): send them first, so a report read
+  // straight after posting already shows them. Safe alongside the job — Ledger takes each entry as it now stands.
+  let waiting = await prisma.ledgerOutbox.count({ where: { association_id: associationId } });
+  if (waiting) {
+    await syncAssociation(associationId).catch((e) => logger.warn('ledger: send before reading failed', { associationId, error: errorText(e) }));
+    waiting = await prisma.ledgerOutbox.count({ where: { association_id: associationId } });
+  }
   try {
     const data = await read(clientFor(l, 'posting'));
     return { connected: true, data, notice: waiting ? `${waiting} ${waiting === 1 ? 'entry is' : 'entries are'} still on the way to Integrata Ledger; these figures include ${waiting === 1 ? 'it' : 'them'} within a minute.` : null };
