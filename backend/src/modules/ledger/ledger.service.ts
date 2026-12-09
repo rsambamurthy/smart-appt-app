@@ -295,6 +295,8 @@ export async function queueAll(associationId: string) {
 }
 
 const SYNC_BATCH = 200;
+/** Ledger's answers that can come from its copy of the chart or partners being out of date. */
+const MASTERS_ERRORS = new Set(['NOT_IN_LEDGER', 'INVALID_VOUCHER']);
 const errorText = (e: unknown) => (e instanceof LedgerError ? `${e.message}${e.code ? ` (${e.code})` : ''}` : (e as Error).message);
 
 /**
@@ -308,6 +310,7 @@ export async function syncAssociation(associationId: string) {
   if (!l || l.status !== 'CONNECTED') return { sent: 0, failed: 0 };
   const lg = clientFor(l, 'posting');
   let masters = l.masters_due;
+  let mastersSent = masters;
   const mastersClient = () => clientFor(l, 'migration');
   if (masters) { await sendMasters(mastersClient(), associationId); masters = false; await prisma.ledgerLink.update({ where: { id: l.id }, data: { masters_due: false } }); }
   const codes = await accountCodes(associationId);
@@ -322,8 +325,11 @@ export async function syncAssociation(associationId: string) {
       try {
         await send();
       } catch (err) {
-        if (!(err instanceof LedgerError && err.code === 'NOT_IN_LEDGER')) throw err;
+        // Ledger doesn't know an account or partner, or knows it differently (an account renamed or made a control
+        // account in Gold): send the chart and partners as they now stand, once, and try again.
+        if (!(err instanceof LedgerError && MASTERS_ERRORS.has(err.code ?? '')) || mastersSent) throw err;
         await sendMasters(mastersClient(), associationId);
+        mastersSent = true;
         for (const [k, v] of await accountCodes(associationId)) codes.set(k, v);
         await send();
       }

@@ -80,8 +80,10 @@ This product follows the **Integrata Standard** — `integrata-platform/STANDARD
     `20261204300000_ledger_sync`) queues every insert / change / delete of a connected association's journal entries
     and lines in `ledger_outbox` — never add a write path that skips the tables. Job `ledger.sync` (every minute)
     sends each queued entry as it now stands (`PUT /vouchers/external/:ref`, `voucherOf` shared with the migration;
-    a deleted one is cancelled); Ledger replaces a changed posted voucher (`-R2`). `NOT_IN_LEDGER` → accounts and
-    partners are sent and the entry tried again; failures stay queued with their reason (card: waiting / not accepted
+    a deleted one is cancelled); Ledger replaces a changed posted voucher (`-R2`). The chart and partners follow
+    Gold: a trigger (`ledger_masters_due`, migration `20261209000000_ledger_masters_follow`) marks `masters_due` on any
+    change to `accounts` / `business_partners`, and the next run sends them before its entries; a refusal that can
+    come from Ledger's copy being out of date (`NOT_IN_LEDGER`, `INVALID_VOUCHER`) sends them once and tries again; failures stay queued with their reason (card: waiting / not accepted
     yet). Years follow the entries. Job `ledger.compare` (02:40) compares every connected association nightly.
     "Send everything again" (`resend`) re-queues all entries and the masters. A report read from Ledger first sends
     whatever is still queued (`readFromLedger`), so it shows an entry made a moment ago.

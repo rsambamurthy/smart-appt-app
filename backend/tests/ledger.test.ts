@@ -215,6 +215,30 @@ describe('Integrata Ledger: switching over', () => {
     expect(await queued()).toBe(0);
   });
 
+  it('a change to the chart in Gold reaches Ledger before the next entries', async () => {
+    await prisma.ledgerLink.update({ where: { association_id: s.associationId }, data: { masters_due: false } });
+    const head = await account('2005').catch(() => null) ?? await account('3001');
+    await prisma.account.update({ where: { id: head.id }, data: { name: `${head.name} (renamed)` } });
+    expect((await prisma.ledgerLink.findUniqueOrThrow({ where: { association_id: s.associationId } })).masters_due).toBe(true);
+    calls.length = 0;
+    await syncAssociation(s.associationId);
+    const sentChart = calls.find((c) => c.path === '/api/v1/migration/accounts');
+    expect(sentChart?.body.accounts.find((a: { code: string }) => a.code === head.code).name).toBe(`${head.name} (renamed)`);
+    expect((await prisma.ledgerLink.findUniqueOrThrow({ where: { association_id: s.associationId } })).masters_due).toBe(false);
+  });
+
+  it('an entry Ledger refuses because its chart is out of date goes through after the chart is sent again', async () => {
+    const e = await entry('Refused once', 15);
+    let first = true;
+    answer = (c) => (c.method === 'PUT' && c.path.startsWith('/api/v1/vouchers/external/') && first
+      ? ((first = false), { status: 422, body: { error: '2005 Output CGST is not a control account and takes no party', code: 'INVALID_VOUCHER' } }) : undefined);
+    calls.length = 0;
+    await syncAssociation(s.associationId);
+    answer = () => undefined;
+    expect(calls.map((c) => c.path)).toEqual([`/api/v1/vouchers/external/${e.id}`, '/api/v1/migration/accounts', '/api/v1/migration/parties', `/api/v1/vouchers/external/${e.id}`]);
+    expect(await queued()).toBe(0);
+  });
+
   it('keeps an entry waiting, with the reason, while Ledger cannot be reached; Gold carries on', async () => {
     setLedgerFetch((async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch);
     const e = await entry('While Ledger is away', 75);
