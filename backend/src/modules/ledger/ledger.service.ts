@@ -295,6 +295,8 @@ export async function queueAll(associationId: string) {
 }
 
 const SYNC_BATCH = 200;
+/** Ledger's answers that can come from its copy of the chart or partners being out of date. */
+const MASTERS_ERRORS = new Set(['NOT_IN_LEDGER', 'INVALID_VOUCHER']);
 const errorText = (e: unknown) => (e instanceof LedgerError ? `${e.message}${e.code ? ` (${e.code})` : ''}` : (e as Error).message);
 
 /**
@@ -308,6 +310,7 @@ export async function syncAssociation(associationId: string) {
   if (!l || l.status !== 'CONNECTED') return { sent: 0, failed: 0 };
   const lg = clientFor(l, 'posting');
   let masters = l.masters_due;
+  let mastersSent = masters;
   const mastersClient = () => clientFor(l, 'migration');
   if (masters) { await sendMasters(mastersClient(), associationId); masters = false; await prisma.ledgerLink.update({ where: { id: l.id }, data: { masters_due: false } }); }
   const codes = await accountCodes(associationId);
@@ -322,8 +325,11 @@ export async function syncAssociation(associationId: string) {
       try {
         await send();
       } catch (err) {
-        if (!(err instanceof LedgerError && err.code === 'NOT_IN_LEDGER')) throw err;
+        // Ledger doesn't know an account or partner, or knows it differently (an account renamed or made a control
+        // account in Gold): send the chart and partners as they now stand, once, and try again.
+        if (!(err instanceof LedgerError && MASTERS_ERRORS.has(err.code ?? '')) || mastersSent) throw err;
         await sendMasters(mastersClient(), associationId);
+        mastersSent = true;
         for (const [k, v] of await accountCodes(associationId)) codes.set(k, v);
         await send();
       }
@@ -402,15 +408,21 @@ export function ledgerVouchers(associationId: string, q: { from?: string; to?: s
 }
 
 /**
- * Read a report from Ledger for a connected association. `connected: false` → Gold's journal is the books. `data:
- * null` → Ledger couldn't be reached and the caller shows Gold's copy with `notice`; entries still on their way are
- * mentioned too.
+ * Read a report from Ledger for a connected association. Anything still queued is sent first, so the report includes
+ * what was just entered. `connected: false` → Gold's journal is the books. `data: null` → Ledger couldn't be reached
+ * and the caller shows Gold's copy with `notice`; entries that still couldn't be sent are mentioned too.
  */
 async function readFromLedger<T>(associationId: string, read: (lg: Client) => Promise<T>):
   Promise<{ connected: false } | { connected: true; data: T | null; notice: string | null }> {
   const l = await prisma.ledgerLink.findUnique({ where: { association_id: associationId } });
   if (!l || l.status !== 'CONNECTED') return { connected: false };
-  const waiting = await prisma.ledgerOutbox.count({ where: { association_id: associationId } });
+  // Entries made in Gold moments ago are still queued (the job sends every minute): send them first, so a report read
+  // straight after posting already shows them. Safe alongside the job — Ledger takes each entry as it now stands.
+  let waiting = await prisma.ledgerOutbox.count({ where: { association_id: associationId } });
+  if (waiting) {
+    await syncAssociation(associationId).catch((e) => logger.warn('ledger: send before reading failed', { associationId, error: errorText(e) }));
+    waiting = await prisma.ledgerOutbox.count({ where: { association_id: associationId } });
+  }
   try {
     const data = await read(clientFor(l, 'posting'));
     return { connected: true, data, notice: waiting ? `${waiting} ${waiting === 1 ? 'entry is' : 'entries are'} still on the way to Integrata Ledger; these figures include ${waiting === 1 ? 'it' : 'them'} within a minute.` : null };

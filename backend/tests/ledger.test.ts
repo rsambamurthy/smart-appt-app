@@ -218,6 +218,30 @@ describe('Integrata Ledger: switching over', () => {
     expect(await queued()).toBe(0);
   });
 
+  it('a change to the chart in Gold reaches Ledger before the next entries', async () => {
+    await prisma.ledgerLink.update({ where: { association_id: s.associationId }, data: { masters_due: false } });
+    const head = await account('2005').catch(() => null) ?? await account('3001');
+    await prisma.account.update({ where: { id: head.id }, data: { name: `${head.name} (renamed)` } });
+    expect((await prisma.ledgerLink.findUniqueOrThrow({ where: { association_id: s.associationId } })).masters_due).toBe(true);
+    calls.length = 0;
+    await syncAssociation(s.associationId);
+    const sentChart = calls.find((c) => c.path === '/api/v1/migration/accounts');
+    expect(sentChart?.body.accounts.find((a: { code: string }) => a.code === head.code).name).toBe(`${head.name} (renamed)`);
+    expect((await prisma.ledgerLink.findUniqueOrThrow({ where: { association_id: s.associationId } })).masters_due).toBe(false);
+  });
+
+  it('an entry Ledger refuses because its chart is out of date goes through after the chart is sent again', async () => {
+    const e = await entry('Refused once', 15);
+    let first = true;
+    answer = (c) => (c.method === 'PUT' && c.path.startsWith('/api/v1/vouchers/external/') && first
+      ? ((first = false), { status: 422, body: { error: '2005 Output CGST is not a control account and takes no party', code: 'INVALID_VOUCHER' } }) : undefined);
+    calls.length = 0;
+    await syncAssociation(s.associationId);
+    answer = () => undefined;
+    expect(calls.map((c) => c.path)).toEqual([`/api/v1/vouchers/external/${e.id}`, '/api/v1/migration/accounts', '/api/v1/migration/parties', `/api/v1/vouchers/external/${e.id}`]);
+    expect(await queued()).toBe(0);
+  });
+
   it('keeps an entry waiting, with the reason, while Ledger cannot be reached; Gold carries on', async () => {
     setLedgerFetch((async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch);
     const e = await entry('While Ledger is away', 75);
@@ -269,6 +293,18 @@ describe('Integrata Ledger: switching over', () => {
     expect(bs).toMatchObject({ books: 'LEDGER', netSurplus: 12345.67 });
     const pnl = (await as(s.treasurer).get(`${API}/accounting/journal/pnl?from=2026-04-01&to=2027-03-31`).expect(200)).body.data;
     expect(pnl).toMatchObject({ books: 'LEDGER', totalIncome: 12345.67 });
+  });
+
+  it('a report read straight after posting sends what is queued first, so it shows the new entry', async () => {
+    const e = await entry('Posted just now', 25);
+    expect(await queued()).toBe(1);
+    calls.length = 0;
+    const tb = (await as(s.treasurer).get(`${API}/accounting/journal/trial-balance?asOf=2027-03-31`).expect(200)).body.data;
+    expect(tb).toMatchObject({ books: 'LEDGER', booksNotice: null });
+    const order = calls.map((c) => c.path);
+    expect(order.indexOf(`/api/v1/vouchers/external/${e.id}`)).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf(`/api/v1/vouchers/external/${e.id}`)).toBeLessThan(order.indexOf('/api/v1/reports/account-totals'));
+    expect(await queued()).toBe(0);
   });
 
   it("ledgers, sub-ledgers, cash book, day book, receipts and payments and schedules read Ledger's entries", async () => {

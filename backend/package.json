@@ -75,5 +75,8 @@
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
+  },
+  "overrides": {
+    "unzipper": "^0.12.5"
   }
 }
